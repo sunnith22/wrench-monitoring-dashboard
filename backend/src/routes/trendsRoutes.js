@@ -206,7 +206,9 @@ router.get('/compare', async (req, res) => {
     if (wrench_ids) {
       targetIds = wrench_ids.split(',').map(s => s.trim()).filter(Boolean);
     } else {
-      targetIds = ['URYU_ST28_F016', 'URYU_STBlock_sub_assy_F001', 'YOKOTA_ST58_F0250'];
+      const defaults = ['URYU_ST28_F016', 'URYU_ST46_F029', 'YOKOTA_ST58_F0250']
+        .filter(id => ALL_WRENCH_ASSETS.some(w => w.wrench_id === id));
+      targetIds = defaults.length > 0 ? defaults : ALL_WRENCH_ASSETS.slice(0, 3).map(w => w.wrench_id);
     }
 
     const selectedWrenches = ALL_WRENCH_ASSETS.filter(w => targetIds.includes(w.wrench_id));

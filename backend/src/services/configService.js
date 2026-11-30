@@ -69,11 +69,21 @@ function loadConfig() {
 
     saveConfigToDisk();
   } else {
-    // Ensure any newly added wrenches in catalog have threshold entries
+    // Sync thresholds strictly with active mapped tools while preserving custom pulse/email settings
     let updated = false;
     if (!inMemoryConfig.thresholds) inMemoryConfig.thresholds = {};
+    const activeIds = new Set(ALL_WRENCH_ASSETS.map(t => t.wrench_id));
+
+    for (const key of Object.keys(inMemoryConfig.thresholds)) {
+      if (!activeIds.has(key)) {
+        delete inMemoryConfig.thresholds[key];
+        updated = true;
+      }
+    }
+
     for (const tool of ALL_WRENCH_ASSETS) {
-      if (!inMemoryConfig.thresholds[tool.wrench_id]) {
+      const existing = inMemoryConfig.thresholds[tool.wrench_id];
+      if (!existing) {
         const defLimit = tool.default_pulse_threshold || 25;
         inMemoryConfig.thresholds[tool.wrench_id] = {
           wrench_id: tool.wrench_id,
@@ -91,6 +101,24 @@ function loadConfig() {
           updated_by: 'System Initializer'
         };
         updated = true;
+      } else {
+        // Keep metadata synced if catalog tool names/folders/stations updated
+        if (
+          existing.tool_name !== tool.tool_name ||
+          existing.station !== tool.station ||
+          existing.folder !== tool.folder ||
+          existing.brand !== tool.brand ||
+          existing.line_code !== tool.line_code ||
+          existing.assembly_name !== tool.assembly_name
+        ) {
+          existing.tool_name = tool.tool_name;
+          existing.station = tool.station;
+          existing.folder = tool.folder;
+          existing.brand = tool.brand;
+          existing.line_code = tool.line_code;
+          existing.assembly_name = tool.assembly_name;
+          updated = true;
+        }
       }
     }
     if (updated) saveConfigToDisk();
@@ -213,7 +241,7 @@ function getToolThresholdDetails(wrenchId) {
 
 function getAllThresholds() {
   const config = loadConfig();
-  return Object.values(config.thresholds || {});
+  return ALL_WRENCH_ASSETS.map(tool => config.thresholds?.[tool.wrench_id] || getToolThresholdDetails(tool.wrench_id));
 }
 
 function updateToolThreshold(wrenchId, { pulse_limit, warning_limit, email_trigger_enabled, target_torque, torque_min, torque_max }, user = 'Admin') {

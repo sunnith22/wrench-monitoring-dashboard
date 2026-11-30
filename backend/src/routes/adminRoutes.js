@@ -271,7 +271,7 @@ router.post('/schedule/trigger-now', requireAdminAuth, async (req, res) => {
 });
 
 // ---------------- 3. PULSE COUNT THRESHOLD MANAGEMENT ----------------
-// GET all 73 tools and current thresholds
+// GET all mapped tools and current thresholds
 router.get('/thresholds', (req, res) => {
   try {
     const { assembly, search } = req.query;

@@ -35,7 +35,7 @@ async function initializeTables() {
   } catch (err) {
     setTablesReady(false);
     console.warn(`ℹ️ [PostgreSQL Note] PostgreSQL connected, but table creation was bypassed: ${err.message}`);
-    console.log('💾 [PostgreSQL Store] Resilient local store active: Serving all 73 tools and graphs smoothly.');
+    console.log('💾 [PostgreSQL Store] Resilient local store active: Serving mapped shop-floor tools and graphs smoothly.');
     console.log('💡 Note: To persist cycles in PostgreSQL, run `initNewDatabase.sql` to create `tnga_wrench_db` using an account with DDL permissions.');
   } finally {
     if (client) client.release();

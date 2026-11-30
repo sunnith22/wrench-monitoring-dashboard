@@ -4,10 +4,24 @@ import { MapPin, Search, Filter, Wrench, ArrowRight } from 'lucide-react';
 
 export default function WrenchMapPage({ onSelectWrench, onNavigateTab }) {
   const [wrenches, setWrenches] = useState([]);
+  const [brandCounts, setBrandCounts] = useState({ total: 0, uryu: 0, yokota: 0 });
   const [searchTerm, setSearchTerm] = useState('');
   const [assemblyFilter, setAssemblyFilter] = useState('ALL');
   const [brandFilter, setBrandFilter] = useState('ALL');
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    TngaApi.getWrenches()
+      .then(res => {
+        const list = res.data || [];
+        setBrandCounts({
+          total: list.length,
+          uryu: list.filter(w => w.brand === 'URYU').length,
+          yokota: list.filter(w => w.brand === 'YOKOTA').length
+        });
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     setLoading(true);
@@ -27,12 +41,12 @@ export default function WrenchMapPage({ onSelectWrench, onNavigateTab }) {
               Wrench Map & Master Asset Register (Section 2.8)
             </h2>
             <p style={{ fontSize: '13px', color: 'var(--text-muted)' }}>
-              Central register of all 73 impact wrenches across Assembly 1, 2, and 3.
+              Central register of {brandCounts.total} mapped impact wrenches across Assembly 1, 2, and 3.
             </p>
           </div>
 
           <span style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
-            Showing <strong>{wrenches.length}</strong> of 73 tools
+            Showing <strong>{wrenches.length}</strong> of {brandCounts.total} tools
           </span>
         </div>
 
@@ -71,8 +85,8 @@ export default function WrenchMapPage({ onSelectWrench, onNavigateTab }) {
             style={{ width: '140px' }}
           >
             <option value="ALL">All Brands</option>
-            <option value="URYU">URYU (61)</option>
-            <option value="YOKOTA">YOKOTA (12)</option>
+            <option value="URYU">URYU ({brandCounts.uryu})</option>
+            <option value="YOKOTA">YOKOTA ({brandCounts.yokota})</option>
           </select>
         </div>
       </div>

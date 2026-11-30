@@ -33,7 +33,7 @@ export default function TrendsPage() {
   const [selectedDays, setSelectedDays] = useState(8); // 8 days as in sketch
   const [trendData, setTrendData] = useState(null);
   const [viewMode, setViewMode] = useState('single'); // 'single' | 'torque' | 'compare'
-  const [compareIds, setCompareIds] = useState(['URYU_ST28_F016', 'URYU_STBlock_sub_assy_F001', 'YOKOTA_ST58_F0250']);
+  const [compareIds, setCompareIds] = useState(['URYU_ST28_F016', 'URYU_ST46_F029', 'YOKOTA_ST58_F0250']);
   const [compareData, setCompareData] = useState(null);
   const [wrenchDetail, setWrenchDetail] = useState(null);
   const [loading, setLoading] = useState(true);

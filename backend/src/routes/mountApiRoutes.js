@@ -26,7 +26,7 @@ router.get('/status', (req, res) => {
 
 /**
  * GET /api/mount/tools
- * Lists all 73 tools and their logical folder numbers for easy API querying
+ * Lists mapped production tools and their logical folder numbers for easy API querying
  */
 router.get('/tools', (req, res) => {
   const tools = ALL_WRENCH_ASSETS.map(w => ({

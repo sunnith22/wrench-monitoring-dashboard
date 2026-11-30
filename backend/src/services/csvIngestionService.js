@@ -239,12 +239,16 @@ function resolveWrench(folderToken, ipToken = null, fileName = '', preferredBran
     if (brandMatch) return brandMatch;
   }
 
-  // 2. Fall back across full catalog only when brand is unknown or not colliding on folder
+  // 2. Unique folder match across catalog (safe since active folders are unique across brands)
+  //    or full search when brand is unknown
   if (!effectiveBrand) {
     const anyMatch = findWrenchInPool(ALL_WRENCH_ASSETS, effectiveFolder, effectiveIp, upperFile);
     if (anyMatch) return anyMatch;
   } else {
-    // Allow fallback match across catalog only by explicit IP or full wrench_id
+    if (effectiveFolder) {
+      const uniqueFolderMatch = findWrenchInPool(ALL_WRENCH_ASSETS, effectiveFolder, null, null);
+      if (uniqueFolderMatch) return uniqueFolderMatch;
+    }
     const crossMatch = findWrenchInPool(ALL_WRENCH_ASSETS, null, effectiveIp, upperFile);
     if (crossMatch && String(crossMatch.brand || '').toUpperCase() === String(effectiveBrand).toUpperCase()) {
       return crossMatch;

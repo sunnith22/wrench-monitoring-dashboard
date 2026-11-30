@@ -104,7 +104,7 @@ try {
       isTablesReady = false;
       connectionError = err.message;
       console.warn(`⚠️ [PostgreSQL Warning] Could not connect to ${POSTGRES_HOST}:${POSTGRES_PORT}/${POSTGRES_DB} (${err.message}).`);
-      console.log('💾 [PostgreSQL] Fallback Store Active: Local in-memory caching is serving all 73 tools seamlessly.');
+      console.log(`💾 [PostgreSQL] Fallback Store Active: Local in-memory caching is serving all ${ALL_WRENCH_ASSETS.length} mapped tools smoothly.`);
       return;
     }
 
