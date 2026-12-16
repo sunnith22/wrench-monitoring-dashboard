@@ -3,9 +3,9 @@ const fs = require('fs');
 const path = require('path');
 const { Client } = require('pg');
 
-const POSTGRES_USER = process.env.POSTGRES_USER || 'tracedb';
+const POSTGRES_USER = process.env.POSTGRES_USER || 'dbuser';
 const POSTGRES_HOST = process.env.POSTGRES_HOST || '10.82.126.44';
-const POSTGRES_PASSWORD = process.env.POSTGRES_PASSWORD || 'Toyota_2022';
+const POSTGRES_PASSWORD = process.env.POSTGRES_PASSWORD || 'Toyo_DBU$r';
 const POSTGRES_PORT = parseInt(process.env.POSTGRES_PORT || '5432', 10);
 const TARGET_DB = process.env.POSTGRES_DB || 'tnga_wrench_db';
 
