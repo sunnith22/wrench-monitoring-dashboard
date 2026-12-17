@@ -58,8 +58,43 @@ function extractDateIso(ts) {
   return Number.isNaN(parsed.getTime()) ? s.slice(0, 10) : getSystemDateKeys(parsed).iso;
 }
 
+function formatLocalTimestamp(val) {
+  if (!val) return '';
+  if (val instanceof Date) {
+    if (Number.isNaN(val.getTime())) return '';
+    const k = getSystemDateKeys(val);
+    const hh = String(val.getHours()).padStart(2, '0');
+    const mi = String(val.getMinutes()).padStart(2, '0');
+    const ss = String(val.getSeconds()).padStart(2, '0');
+    return `${k.iso} ${hh}:${mi}:${ss}`;
+  }
+  const s = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(s)) {
+    return s.slice(0, 19);
+  }
+  const parsed = new Date(s);
+  if (!Number.isNaN(parsed.getTime())) {
+    const k = getSystemDateKeys(parsed);
+    const hh = String(parsed.getHours()).padStart(2, '0');
+    const mi = String(parsed.getMinutes()).padStart(2, '0');
+    const ss = String(parsed.getSeconds()).padStart(2, '0');
+    return `${k.iso} ${hh}:${mi}:${ss}`;
+  }
+  return s;
+}
+
+function addDaysIso(isoDate, deltaDays = 1) {
+  const m = String(isoDate || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return isoDate;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  d.setDate(d.getDate() + deltaDays);
+  return getSystemDateKeys(d).iso;
+}
+
 module.exports = {
   getSystemDateKeys,
   normalizeCsvTimestamp,
-  extractDateIso
+  extractDateIso,
+  formatLocalTimestamp,
+  addDaysIso
 };

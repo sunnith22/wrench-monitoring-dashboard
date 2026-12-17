@@ -50,11 +50,17 @@ function calculateWrenchAnalytics(records, thresholdMax, thresholdMin = 4) {
     const movingAvg = Number((windowSlice.reduce((a, b) => a + b, 0) / windowSlice.length).toFixed(1));
     const isBreach = rec.pulse_count > thresholdMax || rec.pulse_count < thresholdMin;
 
+    const ts = String(rec.timestamp || '');
+    const [datePart, timePart] = ts.includes(' ') ? ts.split(' ') : ['', ts];
+    const dateTimeLabel = datePart ? `${datePart.slice(5)} ${timePart}` : timePart;
+
     return {
       index: idx + 1,
       record_key: rec.record_key,
-      timestamp: rec.timestamp,
-      time: rec.timestamp.includes(' ') ? rec.timestamp.split(' ')[1] : rec.timestamp,
+      timestamp: ts,
+      date: datePart,
+      time: timePart,
+      date_time_label: dateTimeLabel,
       engine_number: rec.engine_number,
       work_no: rec.work_no,
       pulse_count: rec.pulse_count,

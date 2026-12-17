@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { TngaApi } from '../services/api';
 import TorqueChart from '../components/TorqueChart';
+import { buildMergedTelemetrySeries } from '../utils/chartSeries';
 import {
   TrendingUp,
   AlertTriangle,
@@ -36,7 +37,11 @@ export default function TrendsPage() {
   const [compareIds, setCompareIds] = useState(['URYU_ST28_F016', 'URYU_ST46_F029', 'YOKOTA_ST58_F0250']);
   const [compareData, setCompareData] = useState(null);
   const [wrenchDetail, setWrenchDetail] = useState(null);
+  const [torqueDateMode, setTorqueDateMode] = useState('ALL');
+  const [torqueDate, setTorqueDate] = useState('');
   const [loading, setLoading] = useState(true);
+
+  const todayIso = useMemo(() => new Date().toLocaleDateString('en-CA'), []);
 
   // Load all wrenches
   useEffect(() => {
@@ -52,7 +57,8 @@ export default function TrendsPage() {
         .catch(console.error)
         .finally(() => setLoading(false));
     } else if (viewMode === 'torque') {
-      TngaApi.getWrenchDetail(selectedWrenchId)
+      const qDate = torqueDateMode === 'DATE' && torqueDate ? torqueDate : 'ALL';
+      TngaApi.getWrenchDetail(selectedWrenchId, qDate)
         .then(res => setWrenchDetail(res))
         .catch(console.error)
         .finally(() => setLoading(false));
@@ -62,7 +68,16 @@ export default function TrendsPage() {
         .catch(console.error)
         .finally(() => setLoading(false));
     }
-  }, [selectedWrenchId, selectedDays, viewMode, compareIds]);
+  }, [selectedWrenchId, selectedDays, viewMode, compareIds, torqueDateMode, torqueDate]);
+
+  const { mergedChartData: torqueMergedData, toolChangeMarkers: torqueMarkers } = useMemo(
+    () => buildMergedTelemetrySeries(
+      wrenchDetail?.analytics?.chartData || [],
+      wrenchDetail?.tool_changes || [],
+      torqueDateMode === 'ALL'
+    ),
+    [wrenchDetail, torqueDateMode]
+  );
 
   const dailyPoints = trendData?.daily_points || [];
   const threshold = trendData?.threshold || 25;
@@ -243,9 +258,9 @@ export default function TrendsPage() {
           </div>
         </div>
 
-        {/* Second Row: Tool Selector & Day Range Selector */}
+        {/* Second Row: Tool Selector & Day Range / Date Selector */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '14px' }}>
-          {viewMode === 'single' ? (
+          {viewMode === 'single' || viewMode === 'torque' ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: '1 1 380px' }}>
               <label style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
                 Tool:
@@ -269,34 +284,72 @@ export default function TrendsPage() {
             </div>
           )}
 
-          {/* Days Range Selector (Default: 8 Days from user sketch) */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>
-              Timeframe:
-            </span>
-            {[
-              { days: 8, label: '8 Days (Standard)' },
-              { days: 14, label: '14 Days' },
-              { days: 30, label: '30 Days' }
-            ].map(item => (
+          {viewMode === 'torque' ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
               <button
-                key={item.days}
-                onClick={() => setSelectedDays(item.days)}
+                type="button"
+                onClick={() => { setTorqueDateMode('ALL'); setTorqueDate(''); }}
+                className="btn btn-secondary"
                 style={{
-                  padding: '5px 12px',
-                  borderRadius: '6px',
+                  padding: '5px 10px',
                   fontSize: '12px',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  border: `1px solid ${selectedDays === item.days ? 'var(--accent-blue-border)' : 'var(--border-color)'}`,
-                  background: selectedDays === item.days ? 'var(--accent-blue-light)' : '#ffffff',
-                  color: selectedDays === item.days ? 'var(--accent-blue)' : 'var(--text-secondary)'
+                  fontWeight: 700,
+                  borderColor: torqueDateMode === 'ALL' ? 'var(--accent-blue)' : 'var(--border-color)',
+                  background: torqueDateMode === 'ALL' ? 'var(--accent-blue-light)' : '#ffffff',
+                  color: torqueDateMode === 'ALL' ? 'var(--accent-blue)' : 'var(--text-secondary)'
                 }}
               >
-                {item.label}
+                All Data (3M)
               </button>
-            ))}
-          </div>
+              <input
+                type="date"
+                min={wrenchDetail?.retention_cutoff_date || undefined}
+                max={todayIso}
+                value={torqueDateMode === 'DATE' ? torqueDate : ''}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val) {
+                    setTorqueDate(val);
+                    setTorqueDateMode('DATE');
+                  } else {
+                    setTorqueDate('');
+                    setTorqueDateMode('ALL');
+                  }
+                }}
+                className="form-input"
+                style={{ width: '150px', padding: '5px 10px', fontSize: '12px' }}
+              />
+            </div>
+          ) : (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>
+                Timeframe:
+              </span>
+              {[
+                { days: 8, label: '8 Days (Standard)' },
+                { days: 14, label: '14 Days' },
+                { days: 30, label: '30 Days' },
+                { days: 90, label: '90 Days (3M)' }
+              ].map(item => (
+                <button
+                  key={item.days}
+                  onClick={() => setSelectedDays(item.days)}
+                  style={{
+                    padding: '5px 12px',
+                    borderRadius: '6px',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    border: `1px solid ${selectedDays === item.days ? 'var(--accent-blue-border)' : 'var(--border-color)'}`,
+                    background: selectedDays === item.days ? 'var(--accent-blue-light)' : '#ffffff',
+                    color: selectedDays === item.days ? 'var(--accent-blue)' : 'var(--text-secondary)'
+                  }}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
@@ -593,11 +646,13 @@ export default function TrendsPage() {
         /* Torque vs Time Single Tool Graph */
         <div>
           <TorqueChart
-            chartData={wrenchDetail?.analytics?.chartData || []}
+            chartData={torqueMergedData}
+            toolChangeMarkers={torqueMarkers}
             toolName={wrenchDetail?.wrench?.tool_name || trendData?.tool_name || ''}
             targetTorque={wrenchDetail?.wrench?.approved_torque_target || 20.0}
             torqueMin={wrenchDetail?.wrench?.approved_torque_min || 17.0}
             torqueMax={wrenchDetail?.wrench?.approved_torque_max || 23.0}
+            resetToken={`${selectedWrenchId}|${torqueDateMode}|${torqueDate}`}
           />
         </div>
       ) : (

@@ -44,6 +44,7 @@ const {
 const { dispatchPulseEmailAlert } = require('./emailService');
 const { recordAlert } = require('../routes/overviewRoutes');
 const { getSystemDateKeys, normalizeCsvTimestamp, extractDateIso } = require('../utils/dateUtils');
+const { pruneExpiredTelemetry, getRetentionCutoffKeys } = require('./dataRetentionService');
 
 // Mount Paths (Server 10.82.126.73 mounts or Windows network shares)
 const URYU_MOUNT_PATH = process.env.URYU_MOUNT_PATH || '/mnt/torque_wrench';
@@ -62,6 +63,7 @@ const YOKOTA_SUMMARY_LINE_RE =
 const fileLineTracker = new Map();
 const processedIndividualFiles = new Set();
 const consecutiveBreachState = new Map(); // wrenchId -> { count, pulses }
+const syncedHistoricalDates = new Set(); // YYYY-MM-DD past dates backfilled within 3m retention
 let lastSyncedDateCompact = null;
 
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
@@ -310,7 +312,7 @@ function parseIndividualCycleFileSafely(filePath, fileName, targetDateIso = getS
       lineIndex++;
       const trimmed = line.trim();
 
-      if (lineIndex <= 4 && (trimmed.startsWith('Final:') || trimmed.includes('Puls') || trimmed.includes('Pulse'))) {
+      if (lineIndex <= 6 && (/^final:/i.test(trimmed) || /puls|pulse/i.test(trimmed))) {
         const tokens = trimmed.replace(/\t/g, ',').split(',').map(t => t.trim()).filter(Boolean);
         const parsed = {};
 
@@ -336,7 +338,7 @@ function parseIndividualCycleFileSafely(filePath, fileName, targetDateIso = getS
         }
       }
 
-      if (lineIndex >= 5) {
+      if (lineIndex >= 7) {
         cleanup();
       }
     });
@@ -487,6 +489,7 @@ async function parseSummaryCsvFileSafely(filePath, targetDateIso = getSystemDate
 
   const rl = readline.createInterface({ input: fileStream, crlfDelay: Infinity });
   let currentLine = 0;
+  let headerLine = 0;
   let headerIndexMap = {};
   const newRows = [];
 
@@ -495,24 +498,26 @@ async function parseSummaryCsvFileSafely(filePath, targetDateIso = getSystemDate
     const trimmed = line.trim();
     if (!trimmed) continue;
 
-    if (
-  trimmed.includes('Tightening date/time') &&
-  trimmed.includes('Number of pulses')
-) {
-  const headers = trimmed.split(',').map(h =>
-    h.replace(/^"|"$/g, '').trim()
-  );
+    const lowerTrimmed = trimmed.toLowerCase();
+    const looksLikeHeader =
+      (lowerTrimmed.includes('tightening date/time') || lowerTrimmed.includes('date/time')) &&
+      (lowerTrimmed.includes('pulses') || lowerTrimmed.includes('pulse') || lowerTrimmed.includes('torque'));
 
-  headers.forEach((h, idx) => {
-    headerIndexMap[h.toLowerCase()] = idx;
-  });
+    if (looksLikeHeader || (headerLine === 0 && currentLine === 4 && !/^\d{4}[\/-]/.test(trimmed))) {
+      const headers = trimmed.split(',').map(h =>
+        h.replace(/^"|"$/g, '').trim()
+      );
 
-  console.log('Detected CSV Headers:', headers);
+      headers.forEach((h, idx) => {
+        headerIndexMap[h.toLowerCase()] = idx;
+      });
 
-  continue;
-}
+      headerLine = currentLine;
+      continue;
+    }
 
-    if (currentLine > 4 && (ignoreTracker || currentLine > lastLineRead)) {
+    const dataStartLine = headerLine > 0 ? headerLine : 4;
+    if (currentLine > dataStartLine && (ignoreTracker || currentLine > lastLineRead)) {
       const cols = trimmed.split(',').map(c => c.replace(/^"|"$/g, '').trim());
 
       const getVal = (...keys) => {
@@ -526,16 +531,16 @@ async function parseSummaryCsvFileSafely(filePath, targetDateIso = getSystemDate
       const rawTime = getVal('tightening date/time', 'date/time', 'timestamp') || cols[0] || '';
       const tighteningTime = rawTime ? normalizeCsvTimestamp(rawTime, targetDateIso) : '';
       if (!tighteningTime || extractDateIso(tighteningTime) !== targetDateIso) {
-        continue; // Strictly match system date today only
+        continue; // Strictly match target calendar date
       }
 
-      const workNo = getVal('workno.', 'work no', 'barcode') || String(currentLine - 4);
+      const workNo = getVal('workno.', 'work no', 'barcode') || String(currentLine - dataStartLine);
       const pulseRaw = getVal('number of pulses', 'no.of pulses', 'no.of.pulse', 'pulses', 'puls') || cols[3] || '0';
       const torqueRaw = getVal('torque', 'trq') || cols[4] || '0';
       const angleRaw = getVal('angle', 'deg') || cols[5] || '0';
       const durationRaw = getVal('tightening time', 'duration', 'time') || '0';
       const judgement = (getVal('judgement', 'judgment', 'status') || 'OK').toUpperCase().includes('NG') ? 'NG' : 'OK';
-      const count = parseInt(getVal('count') || workNo || String(currentLine - 4), 10) || (currentLine - 4);
+      const count = parseInt(getVal('count') || workNo || String(currentLine - dataStartLine), 10) || (currentLine - dataStartLine);
 
       newRows.push({
         tighteningTime,
@@ -595,10 +600,12 @@ async function seedBreachStateFromPostgres(wrenchId, upperLimit, lowerLimit, con
 /**
  * Inserts parsed cycles into PostgreSQL on 10.82.126.44
  * Uses ON CONFLICT (wrench_id, tightening_time, cycle_counter) DO NOTHING
- * Seamlessly clubs new data with old data without duplicate records.
- * Sends alert email ONLY when consecutive breaches >= configured continuous breach frequency.
+ * Enforces the 3-month retention window and sends alert email ONLY on live cycles
+ * when consecutive breaches >= configured continuous breach frequency.
  */
-async function insertCyclesToPostgres(wrench, cycles) {
+async function insertCyclesToPostgres(wrench, cycles, options = {}) {
+  const { suppressAlerts = false, retentionCutoffIso = null } = options;
+  const cutoffIso = retentionCutoffIso || getRetentionCutoffKeys().iso;
   let inserted = 0;
   let skipped = 0;
   const pgStatus = getPostgresStatus();
@@ -609,13 +616,19 @@ async function insertCyclesToPostgres(wrench, cycles) {
   const toolEmailEnabled = thresholdDetails?.email_trigger_enabled !== false;
   const consecutiveRequired = getConsecutiveBreachCount();
 
-  // Sort chronologically so consecutive breach verification reflects true tightening sequence
-  const orderedCycles = [...cycles].sort((a, b) => {
+  // Filter out cycles older than the 3-month retention cutoff and sort chronologically
+  const validCycles = (cycles || []).filter(c => {
+    const rowDate = extractDateIso(c.tighteningTime);
+    return !rowDate || rowDate >= cutoffIso;
+  });
+
+  const orderedCycles = [...validCycles].sort((a, b) => {
     const cmp = String(a.tighteningTime || '').localeCompare(String(b.tighteningTime || ''));
     return cmp !== 0 ? cmp : (Number(a.cycleCounter || 0) - Number(b.cycleCounter || 0));
   });
 
   if (
+    !suppressAlerts &&
     isPgLive &&
     !consecutiveBreachState.has(wrench.wrench_id) &&
     orderedCycles.some(c => c.pulseCount > activeLimit || c.pulseCount < lowerLimit)
@@ -698,8 +711,8 @@ async function insertCyclesToPostgres(wrench, cycles) {
       if (rowInserted) inserted++;
       else skipped++;
 
-      // Evaluate sustained consecutive breaches strictly on newly inserted cycles
-      if (rowInserted) {
+      // Evaluate sustained consecutive breaches strictly on newly inserted live cycles
+      if (rowInserted && !suppressAlerts) {
         const streak = consecutiveBreachState.get(wrench.wrench_id) || { count: 0, pulses: [] };
 
         if (isPulseBreach) {
@@ -954,11 +967,97 @@ async function readActiveDateDirectoryCycles({
 }
 
 /**
+ * Parses a directory name formatted as YYYYMMDD, DD-MM-YYYY, or YYYY-MM-DD
+ * into getSystemDateKeys() format, returning null if not a valid calendar date.
+ */
+function parseMountDateDirName(dirName) {
+  const s = String(dirName || '').trim();
+  let yyyy;
+  let mm;
+  let dd;
+
+  let m = s.match(/^(20\d{2})(\d{2})(\d{2})$/);
+  if (m) {
+    [, yyyy, mm, dd] = m;
+  } else if ((m = s.match(/^(\d{2})-(\d{2})-(20\d{2})$/))) {
+    [, dd, mm, yyyy] = m;
+  } else if ((m = s.match(/^(20\d{2})-(\d{2})-(\d{2})$/))) {
+    [, yyyy, mm, dd] = m;
+  } else {
+    return null;
+  }
+
+  const mo = Number(mm);
+  const dy = Number(dd);
+  if (mo < 1 || mo > 12 || dy < 1 || dy > 31) return null;
+  return getDateKeys(new Date(Number(yyyy), mo - 1, dy));
+}
+
+/**
+ * Discovers distinct date folders present under a mount root within [cutoffIso .. maxIso].
+ */
+async function discoverMountDateKeys(mountRoot, cutoffIso, maxIso) {
+  const dateMap = new Map();
+  const collectDateName = (name) => {
+    const dk = parseMountDateDirName(name);
+    if (dk && dk.iso >= cutoffIso && dk.iso <= maxIso && !dateMap.has(dk.iso)) {
+      dateMap.set(dk.iso, dk);
+    }
+  };
+
+  const searchRoots = await discoverRootDirectories(mountRoot);
+  for (const rootDir of searchRoots) {
+    let entries = [];
+    try {
+      entries = await fsp.readdir(rootDir, { withFileTypes: true });
+    } catch (err) {
+      continue;
+    }
+
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      collectDateName(entry.name);
+
+      if (/^\d{1,5}$/.test(entry.name)) {
+        const toolDir = path.join(rootDir, entry.name);
+        let subEntries = [];
+        try {
+          subEntries = await fsp.readdir(toolDir, { withFileTypes: true });
+        } catch (e) {
+          continue;
+        }
+
+        for (const sub of subEntries) {
+          if (!sub.isDirectory()) continue;
+          collectDateName(sub.name);
+
+          if (
+            sub.name.toUpperCase() === 'UEC-4800' ||
+            sub.name.toUpperCase() === 'YOKOTA' ||
+            /^\d{1,3}_\d{1,3}_\d{1,3}_\d{1,3}$/.test(sub.name)
+          ) {
+            try {
+              const nested = await fsp.readdir(path.join(toolDir, sub.name), { withFileTypes: true });
+              for (const nd of nested) {
+                if (nd.isDirectory()) collectDateName(nd.name);
+              }
+            } catch (e) {}
+          }
+        }
+      }
+    }
+  }
+
+  return Array.from(dateMap.values()).sort((a, b) => b.iso.localeCompare(a.iso));
+}
+
+/**
  * Ingests files from a mount directory tree supporting BOTH:
  *   - Date-first root (Yokota): <root>/<YYYYMMDD>/<folder>_<ip>_<YYYYMMDD>_<HHMMSS>.csv
  *   - Tool-first root (URYU / Yokota): <root>/<folder>/[UEC-4800 | 120_*]/<YYYYMMDD>/*.csv
  */
-async function scanAndIngestMountRoot(mountRoot, dateKeys, sourceBrand = null) {
+async function scanAndIngestMountRoot(mountRoot, dateKeys, sourceBrand = null, options = {}) {
+  const { suppressAlerts = false, retentionCutoffIso = null, bypassProcessedCache = false } = options;
   let rowsAdded = 0;
   let dupsSkipped = 0;
   let filesChecked = 0;
@@ -981,7 +1080,7 @@ async function scanAndIngestMountRoot(mountRoot, dateKeys, sourceBrand = null) {
       catalogFolder,
       ipHint,
       preferredBrand: sourceBrand,
-      bypassProcessedCache: false
+      bypassProcessedCache
     });
 
     filesChecked += dirFiles;
@@ -990,7 +1089,10 @@ async function scanAndIngestMountRoot(mountRoot, dateKeys, sourceBrand = null) {
       toolFoldersFound++;
       if (cycles.length === 0) continue;
 
-      const { inserted, skipped } = await insertCyclesToPostgres(wrench, cycles);
+      const { inserted, skipped } = await insertCyclesToPostgres(wrench, cycles, {
+        suppressAlerts,
+        retentionCutoffIso
+      });
       rowsAdded += inserted;
       dupsSkipped += skipped;
       if (inserted > 0) {
@@ -1050,13 +1152,17 @@ async function scanAndIngestMountRoot(mountRoot, dateKeys, sourceBrand = null) {
 
 /**
  * Main Pull Routine:
- * Reads /mnt/torque_wrench (URYU) and /mnt/yokota (YOKOTA) on server 10.82.126.73
- * Falls back to Windows UNC shares \\172.16.105.234\D & \\172.16.105.234\c if running on Windows.
- * Inserts parsed cycles directly into PostgreSQL on 10.82.126.44.
+ * - Enforces 3-month rolling DB retention (deletes records older than 3 months).
+ * - Syncs today's telemetry incrementally (with consecutive-breach alert checks).
+ * - Backfills un-synced historical date folders from the last 3 months cleanly without false alerts.
  */
 async function runCsvPullJob() {
   const startTime = new Date();
   const dateKeys = getDateKeys(startTime);
+  const cutoffIso = getRetentionCutoffKeys(undefined, startTime).iso;
+
+  // Enforce 3-month database retention policy on every sync run
+  await pruneExpiredTelemetry(undefined, startTime);
 
   // Reset per-day file and streak caches whenever the system calendar date rolls over
   if (lastSyncedDateCompact && lastSyncedDateCompact !== dateKeys.compact) {
@@ -1068,6 +1174,7 @@ async function runCsvPullJob() {
 
   console.log(`\n================================================================`);
   console.log(`🛡️  [Stealth CSV Ingestion] Pulling shop-floor telemetry for TODAY: ${dateKeys.compact} (${dateKeys.iso})`);
+  console.log(`    Retention Window: >= ${cutoffIso} (Last 3 Months)`);
   console.log(`    Data Source: Mount Points ${URYU_MOUNT_PATH} & ${YOKOTA_MOUNT_PATH}`);
   console.log(`    Target Server: PostgreSQL on ${process.env.POSTGRES_HOST || '10.82.126.44'} (DB: ${process.env.POSTGRES_DB || 'tnga_wrench_db'})`);
   console.log(`================================================================`);
@@ -1091,22 +1198,53 @@ async function runCsvPullJob() {
   let totalToolFolders = 0;
 
   if (activeUryu || activeYokota) {
+    const syncDateOnMounts = async (dk, isHistorical = false) => {
+      const scanOpts = {
+        suppressAlerts: isHistorical,
+        retentionCutoffIso: cutoffIso,
+        bypassProcessedCache: isHistorical
+      };
+      if (activeUryu) {
+        if (!isHistorical) console.log(`📂 [URYU Source Active]: ${activeUryu}`);
+        const resU = await scanAndIngestMountRoot(activeUryu, dk, 'URYU', scanOpts);
+        totalRowsAdded += resU.rowsAdded;
+        totalDuplicatesSkipped += resU.dupsSkipped;
+        totalFilesChecked += resU.filesChecked;
+        totalToolFolders += resU.toolFoldersFound;
+      }
+      if (activeYokota) {
+        if (!isHistorical) console.log(`📂 [YOKOTA Source Active]: ${activeYokota}`);
+        const resY = await scanAndIngestMountRoot(activeYokota, dk, 'YOKOTA', scanOpts);
+        totalRowsAdded += resY.rowsAdded;
+        totalDuplicatesSkipped += resY.dupsSkipped;
+        totalFilesChecked += resY.filesChecked;
+        totalToolFolders += resY.toolFoldersFound;
+      }
+    };
+
+    // Pass A: Live today's sync
+    await syncDateOnMounts(dateKeys, false);
+
+    // Pass B: One-time backfill per past date folder within the last 3 months
+    const historicalMap = new Map();
     if (activeUryu) {
-      console.log(`📂 [URYU Source Active]: ${activeUryu}`);
-      const resU = await scanAndIngestMountRoot(activeUryu, dateKeys, 'URYU');
-      totalRowsAdded += resU.rowsAdded;
-      totalDuplicatesSkipped += resU.dupsSkipped;
-      totalFilesChecked += resU.filesChecked;
-      totalToolFolders += resU.toolFoldersFound;
+      for (const dk of await discoverMountDateKeys(activeUryu, cutoffIso, dateKeys.iso)) {
+        if (dk.iso < dateKeys.iso && !syncedHistoricalDates.has(dk.iso)) historicalMap.set(dk.iso, dk);
+      }
+    }
+    if (activeYokota) {
+      for (const dk of await discoverMountDateKeys(activeYokota, cutoffIso, dateKeys.iso)) {
+        if (dk.iso < dateKeys.iso && !syncedHistoricalDates.has(dk.iso)) historicalMap.set(dk.iso, dk);
+      }
     }
 
-    if (activeYokota) {
-      console.log(`📂 [YOKOTA Source Active]: ${activeYokota}`);
-      const resY = await scanAndIngestMountRoot(activeYokota, dateKeys, 'YOKOTA');
-      totalRowsAdded += resY.rowsAdded;
-      totalDuplicatesSkipped += resY.dupsSkipped;
-      totalFilesChecked += resY.filesChecked;
-      totalToolFolders += resY.toolFoldersFound;
+    const pendingHistoricalDates = Array.from(historicalMap.values()).sort((a, b) => b.iso.localeCompare(a.iso));
+    if (pendingHistoricalDates.length > 0) {
+      console.log(`📚 [Historical Backfill] Found ${pendingHistoricalDates.length} prior date folder(s) within 3-month window (${cutoffIso}..${dateKeys.iso}).`);
+      for (const histDk of pendingHistoricalDates) {
+        await syncDateOnMounts(histDk, true);
+        syncedHistoricalDates.add(histDk.iso);
+      }
     }
   } else {
     console.warn(`⚠️ [Mounts Inaccessible]: Neither ${URYU_MOUNT_PATH} nor ${YOKOTA_MOUNT_PATH} found.`);
@@ -1352,7 +1490,12 @@ async function syncSingleFolder(folderNumber, targetDateInput = null) {
     };
   }
 
-  const { inserted, skipped } = await insertCyclesToPostgres(wrench, directData.records);
+  const todayIso = getDateKeys().iso;
+  const targetIso = extractDateIso(`${directData.date.slice(0, 4)}-${directData.date.slice(4, 6)}-${directData.date.slice(6, 8)}`);
+  const isHistorical = Boolean(targetIso && targetIso < todayIso);
+  const { inserted, skipped } = await insertCyclesToPostgres(wrench, directData.records, {
+    suppressAlerts: isHistorical
+  });
   const durationMs = Date.now() - startTime;
 
   return {
@@ -1377,6 +1520,8 @@ module.exports = {
   syncSingleFolder,
   findDirectFolderDirectory,
   scanAndIngestMountRoot,
+  discoverMountDateKeys,
+  parseMountDateDirName,
   URYU_MOUNT_PATH,
   YOKOTA_MOUNT_PATH
 };

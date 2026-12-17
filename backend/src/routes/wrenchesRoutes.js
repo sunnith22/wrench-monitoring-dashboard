@@ -1,7 +1,12 @@
 const express = require('express');
 const router = express.Router();
 const { ALL_WRENCH_ASSETS } = require('../data/wrenchCatalog');
-const { fetchWrenchOperations, getRealAccumulatedPulsesMap } = require('../services/dataIngestionService');
+const {
+  fetchWrenchOperations,
+  getRealAccumulatedPulsesMap,
+  getAvailableStoredDates
+} = require('../services/dataIngestionService');
+const { syncSingleFolder } = require('../services/csvIngestionService');
 const { calculateWrenchAnalytics } = require('../services/analyticsService');
 const {
   getToolThreshold,
@@ -10,6 +15,7 @@ const {
   getToolChanges
 } = require('../services/configService');
 const { getSystemDateKeys } = require('../utils/dateUtils');
+const { getRetentionCutoffKeys } = require('../services/dataRetentionService');
 
 /**
  * GET /api/wrenches - Master Asset Register list (with real accumulated pulses)
@@ -76,7 +82,10 @@ router.get('/:wrenchId', async (req, res) => {
     const activeThreshold = getToolThreshold(baseWrench.wrench_id);
     const lowerThreshold = getToolLowerThreshold(baseWrench.wrench_id);
     const thresholdDetails = getToolThresholdDetails(baseWrench.wrench_id);
-    const targetDate = date || getSystemDateKeys().iso;
+    const retentionCutoffIso = getRetentionCutoffKeys().iso;
+    const todayIso = getSystemDateKeys().iso;
+    const isAllDates = !date || String(date).trim().toUpperCase() === 'ALL';
+    const targetDate = isAllDates ? 'ALL' : String(date).trim();
 
     const wrench = {
       ...baseWrench,
@@ -89,19 +98,36 @@ router.get('/:wrenchId', async (req, res) => {
       approved_torque_max: thresholdDetails?.torque_max ?? baseWrench.approved_torque_max
     };
 
-    // Ingest tightening operations & matching tool changes for the selected date
-    const rawRecords = await fetchWrenchOperations(wrench, targetDate);
-    const toolChanges = getToolChanges({ wrench_id: wrench.wrench_id, date: targetDate });
+    // Fetch stored operations for either ALL (last 3 months) or selected historical date
+    let rawRecords = await fetchWrenchOperations(wrench, targetDate);
+
+    // If user requested a specific date within retention that isn't cached yet, try fast single-folder mount sync
+    if (!isAllDates && rawRecords.length === 0 && targetDate >= retentionCutoffIso && targetDate <= todayIso) {
+      try {
+        await syncSingleFolder(wrench.folder, targetDate);
+        rawRecords = await fetchWrenchOperations(wrench, targetDate);
+      } catch (e) {}
+    }
+
+    const availableDates = await getAvailableStoredDates(wrench);
+    const toolChanges = isAllDates
+      ? getToolChanges({ wrench_id: wrench.wrench_id }).filter(tc => !tc.date || tc.date >= retentionCutoffIso)
+      : getToolChanges({ wrench_id: wrench.wrench_id, date: targetDate });
 
     // Calculate statistical metrics using both upper and lower limits
     const analytics = calculateWrenchAnalytics(rawRecords, activeThreshold, lowerThreshold);
 
     res.json({
       success: true,
+      date_mode: isAllDates ? 'ALL' : 'DATE',
+      selected_date: targetDate,
+      retention_cutoff_date: retentionCutoffIso,
+      available_dates: availableDates,
+      total_stored_count: rawRecords.length,
       wrench,
       analytics,
       tool_changes: toolChanges,
-      recent_operations: rawRecords.slice(-15).reverse()
+      recent_operations: rawRecords.slice(-100).reverse()
     });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });

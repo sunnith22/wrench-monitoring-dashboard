@@ -4,6 +4,7 @@ const { getSchedule, getToolThreshold, getToolThresholdDetails, recordAudit } = 
 const { dispatchPulseEmailAlert } = require('./emailService');
 const { query, getPostgresStatus } = require('../config/postgresDB');
 const { runCsvPullJob, getCsvIngestionStatus } = require('./csvIngestionService');
+const { pruneExpiredTelemetry } = require('./dataRetentionService');
 const { getSystemDateKeys } = require('../utils/dateUtils');
 
 const SYNC_INTERVAL_MINUTES = parseInt(process.env.SYNC_INTERVAL_MINUTES || '5', 10);
@@ -149,9 +150,10 @@ function startDynamicSyncScheduler() {
     const now = new Date();
     const todayStr = getSystemDateKeys(now).iso;
 
-    // Reset daily executed window cache at midnight
+    // Reset daily executed window cache & enforce 3-month retention at midnight
     if (now.getHours() === 0 && now.getMinutes() === 0 && now.getSeconds() < 30) {
       completedWindowsToday.clear();
+      pruneExpiredTelemetry().catch(() => {});
     }
 
     const activeSchedule = getSchedule();

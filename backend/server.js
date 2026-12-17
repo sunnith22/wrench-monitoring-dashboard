@@ -14,6 +14,7 @@ const rawRecordsRoutes = require('./src/routes/rawRecordsRoutes');
 const adminRoutes = require('./src/routes/adminRoutes');
 const mountApiRoutes = require('./src/routes/mountApiRoutes');
 const { startDynamicSyncScheduler } = require('./src/services/shiftSyncWorker');
+const { pruneExpiredTelemetry } = require('./src/services/dataRetentionService');
 
 const app = express();
 const PORT = process.env.PORT || 8143;
@@ -53,5 +54,6 @@ app.listen(PORT, async () => {
   console.log(`🔌 Mount API: http://localhost:${PORT}/api/mount/telemetry?folder=029`);
   console.log('=======================================================');
   await initializeTables();
+  await pruneExpiredTelemetry();
   startDynamicSyncScheduler();
 });

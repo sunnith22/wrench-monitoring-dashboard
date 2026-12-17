@@ -5,6 +5,7 @@ const { fetchWrenchOperations } = require('../services/dataIngestionService');
 const { getToolThreshold } = require('../services/configService');
 const { localFallbackCycles, query, getPostgresStatus } = require('../config/postgresDB');
 const { getSystemDateKeys, extractDateIso } = require('../utils/dateUtils');
+const { getRetentionCutoffKeys } = require('../services/dataRetentionService');
 
 /**
  * Builds daily average pulse trend strictly from REAL ingested shop-floor operations.
@@ -15,11 +16,12 @@ async function buildRealDailyPulseTrend(wrench, daysCount = 8) {
   const threshold = wrench.default_pulse_threshold || 25;
   const today = new Date();
   const todayStr = getSystemDateKeys(today).iso;
+  const cutoffIso = getRetentionCutoffKeys(undefined, today).iso;
 
   // 1. Ingest/fetch operations for today (system date)
   const todayRecords = await fetchWrenchOperations(wrench, todayStr);
 
-  // 2. Fetch multi-day records from PostgreSQL if available
+  // 2. Fetch multi-day records from PostgreSQL within 3-month retention if available
   let pgDayMap = new Map();
   const pgStatus = getPostgresStatus();
   if (pgStatus.connected && pgStatus.tablesReady) {
@@ -34,9 +36,10 @@ async function buildRealDailyPulseTrend(wrench, daysCount = 8) {
           COUNT(*) FILTER (WHERE torque_status = 'OK') as ok_count
         FROM wrench_tightening_cycles
         WHERE wrench_id = $1
+          AND tightening_time >= $2::timestamptz
         GROUP BY TO_CHAR(tightening_time::timestamptz, 'YYYY-MM-DD')
         ORDER BY cycle_date ASC;
-      `, [wrench.wrench_id]);
+      `, [wrench.wrench_id, `${cutoffIso} 00:00:00`]);
 
       if (sqlRes && sqlRes.rows) {
         for (const row of sqlRes.rows) {

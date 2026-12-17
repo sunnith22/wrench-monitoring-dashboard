@@ -1,23 +1,30 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { TngaApi } from '../services/api';
-import { FileText, Download, Search, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Download, Search, ChevronLeft, ChevronRight, Calendar } from 'lucide-react';
 
 export default function RawDataPage() {
   const [records, setRecords] = useState([]);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalRecords, setTotalRecords] = useState(0);
+  const [availableDates, setAvailableDates] = useState([]);
+  const [retentionCutoff, setRetentionCutoff] = useState('');
+  const [dateFilter, setDateFilter] = useState('ALL');
   const [searchTerm, setSearchTerm] = useState('');
   const [loading, setLoading] = useState(true);
 
+  const todayIso = useMemo(() => new Date().toLocaleDateString('en-CA'), []);
+
   const fetchRecords = (p = 1) => {
     setLoading(true);
-    TngaApi.getRawRecords({ page: p, limit: 25, search: searchTerm })
+    TngaApi.getRawRecords({ page: p, limit: 25, search: searchTerm, date: dateFilter })
       .then(res => {
         setRecords(res.data || []);
         setPage(res.current_page || 1);
         setTotalPages(res.total_pages || 1);
         setTotalRecords(res.total_count || 0);
+        if (Array.isArray(res.available_dates)) setAvailableDates(res.available_dates);
+        if (res.retention_cutoff_date) setRetentionCutoff(res.retention_cutoff_date);
       })
       .catch(console.error)
       .finally(() => setLoading(false));
@@ -25,7 +32,7 @@ export default function RawDataPage() {
 
   useEffect(() => {
     fetchRecords(1);
-  }, [searchTerm]);
+  }, [searchTerm, dateFilter]);
 
   const handleExportCSV = () => {
     if (records.length === 0) return;
@@ -78,17 +85,65 @@ export default function RawDataPage() {
           </div>
         </div>
 
-        {/* Search */}
-        <div style={{ position: 'relative', maxWidth: '380px' }}>
-          <Search size={15} style={{ position: 'absolute', left: '12px', top: '12px', color: 'var(--text-muted)' }} />
-          <input
-            type="text"
-            placeholder="Search by Engine, Wrench, or Key..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className="form-input"
-            style={{ paddingLeft: '36px' }}
-          />
+        {/* Search & Date Filter */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          <div style={{ position: 'relative', flex: '1 1 280px', maxWidth: '380px' }}>
+            <Search size={15} style={{ position: 'absolute', left: '12px', top: '12px', color: 'var(--text-muted)' }} />
+            <input
+              type="text"
+              placeholder="Search by Engine, Wrench, or Key..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="form-input"
+              style={{ paddingLeft: '36px' }}
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setDateFilter('ALL')}
+            className="btn btn-secondary"
+            style={{
+              padding: '7px 12px',
+              fontSize: '12px',
+              fontWeight: 700,
+              borderColor: dateFilter === 'ALL' ? 'var(--accent-blue)' : 'var(--border-color)',
+              background: dateFilter === 'ALL' ? 'var(--accent-blue-light)' : '#ffffff',
+              color: dateFilter === 'ALL' ? 'var(--accent-blue)' : 'var(--text-secondary)'
+            }}
+          >
+            All Data (3 Months)
+          </button>
+
+          {availableDates.length > 0 && (
+            <select
+              value={dateFilter}
+              onChange={(e) => setDateFilter(e.target.value || 'ALL')}
+              className="form-input"
+              style={{ width: '175px', padding: '7px 10px', fontSize: '12px', fontWeight: 600 }}
+            >
+              <option value="ALL">All Recorded Dates ({availableDates.length})</option>
+              {availableDates.map(d => (
+                <option key={d} value={d}>
+                  {d}{d === todayIso ? ' (Today)' : ''}
+                </option>
+              ))}
+            </select>
+          )}
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <Calendar size={16} color="var(--accent-cyan)" />
+            <input
+              type="date"
+              min={retentionCutoff || undefined}
+              max={todayIso}
+              value={dateFilter === 'ALL' ? '' : dateFilter}
+              onChange={(e) => setDateFilter(e.target.value || 'ALL')}
+              className="form-input"
+              style={{ width: '150px', padding: '7px 10px', fontSize: '12px' }}
+              title="Filter records by date (last 3 months)"
+            />
+          </div>
         </div>
       </div>
 
@@ -122,7 +177,7 @@ export default function RawDataPage() {
             ) : records.length === 0 ? (
               <tr>
                 <td colSpan="13" style={{ textAlign: 'center', padding: '40px', color: 'var(--text-muted)' }}>
-                  No tightening operation records found for today.
+                  No tightening operation records found for {dateFilter === 'ALL' ? 'the last 3 months' : dateFilter}.
                 </td>
               </tr>
             ) : records.map(r => (
