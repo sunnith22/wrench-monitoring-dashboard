@@ -5,23 +5,23 @@
       "name": "Morning Tea Break",
       "startTime": "10:00",
       "endTime": "10:10",
-      "enabled": true,
+      "enabled": false,
       "description": "Line paused for morning tea break. Covers 07:45 - 10:00 production block."
     },
     {
       "id": "win_2",
       "name": "Lunch Break",
-      "startTime": "13:00",
-      "endTime": "13:30",
+      "startTime": "12:15",
+      "endTime": "12:45",
       "enabled": true,
-      "description": "Line stopped for lunch break. Covers 10:00 - 13:00 production block."
+      "description": ""
     },
     {
       "id": "win_3",
       "name": "Afternoon Tea Break",
       "startTime": "15:00",
       "endTime": "15:10",
-      "enabled": true,
+      "enabled": false,
       "description": "Line paused for afternoon tea break. Covers 13:30 - 15:00 production block."
     },
     {
@@ -29,7 +29,7 @@
       "name": "Shift End Wrap-up",
       "startTime": "16:40",
       "endTime": "16:45",
-      "enabled": true,
+      "enabled": false,
       "description": "Shift 1 wrap-up before handover. Covers 15:10 - 16:40 production block."
     }
   ],
@@ -42,13 +42,13 @@
       "brand": "URYU",
       "line_code": "MK1",
       "assembly_name": "Assembly 2",
-      "pulse_limit": 24,
-      "warning_limit": 21,
+      "pulse_limit": 26,
+      "warning_limit": 23,
       "target_torque": 8,
       "torque_min": 6.5,
       "torque_max": 9.5,
       "email_trigger_enabled": true,
-      "updated_at": "2026-11-05T08:15:00.000Z",
+      "updated_at": "2026-12-04T06:46:57.861Z",
       "updated_by": "admin",
       "pulse_lower_limit": 4
     },
@@ -92,12 +92,12 @@
       "brand": "URYU",
       "line_code": "BS",
       "assembly_name": "Assembly 1",
-      "pulse_limit": 24,
-      "warning_limit": 21,
+      "pulse_limit": 5,
+      "warning_limit": 2,
       "target_torque": 18,
       "email_trigger_enabled": true,
-      "updated_at": "2026-11-04T02:55:31.646Z",
-      "updated_by": "System Initializer",
+      "updated_at": "2026-12-04T06:47:57.932Z",
+      "updated_by": "admin",
       "pulse_lower_limit": 4
     },
     "URYU_ST51_F017": {
@@ -992,6 +992,83 @@
     "consecutiveBreachCount": 5
   },
   "auditLogs": [
+    {
+      "id": "aud_1797388954960_xb42",
+      "action": "MANUAL_SYNC_TRIGGERED",
+      "details": "Manual data extraction initiated via Admin Portal",
+      "user": "admin",
+      "timestamp": "2026-12-16T02:42:34.960Z"
+    },
+    {
+      "id": "aud_1797388951528_tufb",
+      "action": "UPDATE_WINDOW",
+      "details": "Updated window \"Lunch Break\" (12:15 - 12:45)",
+      "user": "admin",
+      "timestamp": "2026-12-16T02:42:31.528Z"
+    },
+    {
+      "id": "aud_1797388940915_vz9q",
+      "action": "UPDATE_WINDOW",
+      "details": "Updated window \"Lunch Break\" (12:15 - 12:45)",
+      "user": "admin",
+      "timestamp": "2026-12-16T02:42:20.915Z"
+    },
+    {
+      "id": "aud_1797388920779_oczx",
+      "action": "UPDATE_WINDOW",
+      "details": "Updated window \"Lunch Break\" (13:00 - 13:30)",
+      "user": "admin",
+      "timestamp": "2026-12-16T02:42:00.779Z"
+    },
+    {
+      "id": "aud_1796366877932_pwfo",
+      "action": "UPDATE_THRESHOLD",
+      "details": "Changed parameters for Oil jet bolt (Nozzle No.1) (URYU_STBlock_sub_assy_F007): pulse limit 24 -> 5",
+      "user": "admin",
+      "timestamp": "2026-12-04T06:47:57.932Z"
+    },
+    {
+      "id": "aud_1796366817861_00s1",
+      "action": "UPDATE_THRESHOLD",
+      "details": "Changed parameters for Ex manifold stud (URYU_ST28_F016): pulse limit 24 -> 26",
+      "user": "admin",
+      "timestamp": "2026-12-04T06:46:57.861Z"
+    },
+    {
+      "id": "aud_1796363387697_qdmw",
+      "action": "UPDATE_WINDOW",
+      "details": "Updated window \"Shift End Wrap-up\" (16:40 - 16:45)",
+      "user": "admin",
+      "timestamp": "2026-12-04T05:49:47.697Z"
+    },
+    {
+      "id": "aud_1796363386437_opd5",
+      "action": "UPDATE_WINDOW",
+      "details": "Updated window \"Afternoon Tea Break\" (15:00 - 15:10)",
+      "user": "admin",
+      "timestamp": "2026-12-04T05:49:46.437Z"
+    },
+    {
+      "id": "aud_1796363385252_7b6y",
+      "action": "UPDATE_WINDOW",
+      "details": "Updated window \"Lunch Break\" (13:00 - 13:30)",
+      "user": "admin",
+      "timestamp": "2026-12-04T05:49:45.252Z"
+    },
+    {
+      "id": "aud_1796363383948_e4c8",
+      "action": "UPDATE_WINDOW",
+      "details": "Updated window \"Morning Tea Break\" (10:00 - 10:10)",
+      "user": "admin",
+      "timestamp": "2026-12-04T05:49:43.948Z"
+    },
+    {
+      "id": "aud_1796363378042_m3kd",
+      "action": "LOGIN",
+      "details": "Admin user \"admin\" logged in successfully",
+      "user": "admin",
+      "timestamp": "2026-12-04T05:49:38.042Z"
+    },
     {
       "id": "aud_1793767840212_ia75",
       "action": "LOGIN",

@@ -495,13 +495,22 @@ async function parseSummaryCsvFileSafely(filePath, targetDateIso = getSystemDate
     const trimmed = line.trim();
     if (!trimmed) continue;
 
-    if (currentLine === 4) {
-      const headers = trimmed.split(',').map(h => h.replace(/^"|"$/g, '').trim());
-      headers.forEach((h, idx) => {
-        headerIndexMap[h.toLowerCase()] = idx;
-      });
-      continue;
-    }
+    if (
+  trimmed.includes('Tightening date/time') &&
+  trimmed.includes('Number of pulses')
+) {
+  const headers = trimmed.split(',').map(h =>
+    h.replace(/^"|"$/g, '').trim()
+  );
+
+  headers.forEach((h, idx) => {
+    headerIndexMap[h.toLowerCase()] = idx;
+  });
+
+  console.log('Detected CSV Headers:', headers);
+
+  continue;
+}
 
     if (currentLine > 4 && (ignoreTracker || currentLine > lastLineRead)) {
       const cols = trimmed.split(',').map(c => c.replace(/^"|"$/g, '').trim());
