@@ -3,12 +3,19 @@ const router = express.Router();
 const { ALL_WRENCH_ASSETS, ASSEMBLIES_METADATA } = require('../data/wrenchCatalog');
 const { localFallbackCycles, getPostgresStatus, query } = require('../config/postgresDB');
 const { getSystemDateKeys, extractDateIso } = require('../utils/dateUtils');
+const { getToolThresholdDetails, getLatestToolChangeMap } = require('../services/configService');
 
 // In-Memory store for active alert records (starts empty; populated strictly from real breaches)
 const inMemoryAlerts = [];
 
+function toTimestampMs(val) {
+  if (!val) return NaN;
+  if (val instanceof Date) return val.getTime();
+  return new Date(String(val).replace(' ', 'T')).getTime();
+}
+
 /**
- * GET /api/dashboard/overview - Management KPIs, OK/NG Donut, Assembly Health & Feed Status
+ * GET /api/dashboard/overview - Management KPIs, OK/NG Pie, Assembly Layout Tool Grid & Alerts
  */
 router.get('/', async (req, res) => {
   const totalWrenches = ALL_WRENCH_ASSETS.length;
@@ -20,33 +27,28 @@ router.get('/', async (req, res) => {
   const pgStatus = getPostgresStatus();
   const isPgLive = pgStatus.connected && pgStatus.tablesReady;
 
-  let totalOperations = 0;
-  let totalPulses = 0;
-  let ngOperations = 0;
-  let okOperations = 0;
+  let todayRows = [];
   let dataFeedHealth = isPgLive ? 'PostgreSQL Live' : 'Local Store Ready';
 
   if (isPgLive) {
     try {
       const sqlRes = await query(
         `SELECT
-           COUNT(*)::int AS total_operations,
-           COALESCE(SUM(pulse_count), 0)::bigint AS total_pulses,
-           COUNT(*) FILTER (
-             WHERE UPPER(COALESCE(torque_status, 'OK')) = 'NG'
-                OR UPPER(COALESCE(pulse_status, 'NORMAL')) = 'CRITICAL'
-           )::int AS ng_count
+           wrench_id,
+           station,
+           folder,
+           tightening_time,
+           cycle_counter,
+           pulse_count,
+           torque_status,
+           pulse_status
          FROM wrench_tightening_cycles
-         WHERE TO_CHAR(tightening_time::timestamptz, 'YYYY-MM-DD') = $1;`,
+         WHERE TO_CHAR(tightening_time::timestamptz, 'YYYY-MM-DD') = $1
+         ORDER BY tightening_time ASC, cycle_counter ASC;`,
         [todayIso]
       );
-
-      if (sqlRes && sqlRes.rows && sqlRes.rows.length > 0) {
-        const row = sqlRes.rows[0];
-        totalOperations = Number(row.total_operations || 0);
-        totalPulses = Number(row.total_pulses || 0);
-        ngOperations = Number(row.ng_count || 0);
-        okOperations = Math.max(0, totalOperations - ngOperations);
+      if (sqlRes && sqlRes.rows) {
+        todayRows = sqlRes.rows;
       }
     } catch (err) {
       dataFeedHealth = 'Local Store Fallback';
@@ -54,14 +56,20 @@ router.get('/', async (req, res) => {
   }
 
   if (!isPgLive || dataFeedHealth === 'Local Store Fallback') {
-    const todayRows = localFallbackCycles.filter(r => extractDateIso(r.tightening_time) === todayIso);
-    totalOperations = todayRows.length;
-    totalPulses = todayRows.reduce((acc, r) => acc + Number(r.pulse_count || 0), 0);
-    ngOperations = todayRows.filter(
-      r => String(r.torque_status || '').toUpperCase() === 'NG' || String(r.pulse_status || '').toUpperCase() === 'CRITICAL'
-    ).length;
-    okOperations = Math.max(0, totalOperations - ngOperations);
+    todayRows = localFallbackCycles
+      .filter(r => extractDateIso(r.tightening_time) === todayIso)
+      .sort((a, b) => {
+        const cmp = String(a.tightening_time || '').localeCompare(String(b.tightening_time || ''));
+        return cmp !== 0 ? cmp : (Number(a.cycle_counter || 0) - Number(b.cycle_counter || 0));
+      });
   }
+
+  const totalOperations = todayRows.length;
+  const totalPulses = todayRows.reduce((acc, r) => acc + Number(r.pulse_count || 0), 0);
+  const ngOperations = todayRows.filter(
+    r => String(r.torque_status || '').toUpperCase() === 'NG' || String(r.pulse_status || '').toUpperCase() === 'CRITICAL'
+  ).length;
+  const okOperations = Math.max(0, totalOperations - ngOperations);
 
   const okPercentage = totalOperations > 0
     ? Number(((okOperations / totalOperations) * 100).toFixed(1))
@@ -70,14 +78,96 @@ router.get('/', async (req, res) => {
     ? Number(((ngOperations / totalOperations) * 100).toFixed(1))
     : 0;
 
-  const openAlertsCount = inMemoryAlerts.filter(a => a.status === 'OPEN').length;
-  const acknowledgedAlertsCount = inMemoryAlerts.filter(a => a.status === 'ACKNOWLEDGED').length;
+  // Group today's rows by wrench_id and by station|folder fallback key
+  const rowsByWrench = new Map();
+  const rowsByStationFolder = new Map();
+  for (const r of todayRows) {
+    if (r.wrench_id) {
+      if (!rowsByWrench.has(r.wrench_id)) rowsByWrench.set(r.wrench_id, []);
+      rowsByWrench.get(r.wrench_id).push(r);
+    }
+    const sfKey = `${r.station || ''}||${r.folder || ''}`;
+    if (!rowsByStationFolder.has(sfKey)) rowsByStationFolder.set(sfKey, []);
+    rowsByStationFolder.get(sfKey).push(r);
+  }
 
-  const assemblyCards = ASSEMBLIES_METADATA.map(assy => {
+  const latestChanges = getLatestToolChangeMap();
+  let greenTools = 0;
+  let yellowTools = 0;
+  let redTools = 0;
+
+  const assemblyLayouts = ASSEMBLIES_METADATA.map(assy => {
     const assyTools = ALL_WRENCH_ASSETS.filter(w => w.assembly_id === assy.id);
     const openAssyAlerts = inMemoryAlerts.filter(
       a => a.assembly_name === assy.name && a.status !== 'CLOSED'
     ).length;
+
+    let assyGreen = 0;
+    let assyYellow = 0;
+    let assyRed = 0;
+
+    const tools = assyTools.map(w => {
+      const details = getToolThresholdDetails(w.wrench_id);
+      const upperLimit = details?.pulse_limit ?? w.default_pulse_threshold ?? 25;
+      const lowerLimit = details?.pulse_lower_limit ?? 4;
+
+      const sfKey = `${w.station || ''}||${w.folder || ''}`;
+      const wRows = rowsByWrench.get(w.wrench_id) || rowsByStationFolder.get(sfKey) || [];
+
+      const latestChange = latestChanges.get(w.wrench_id);
+      const latestChangeMs = latestChange ? latestChange.epochMs : NaN;
+      const relevantCycles = !Number.isNaN(latestChangeMs)
+        ? wRows.filter(r => {
+            const ms = toTimestampMs(r.tightening_time);
+            return !Number.isNaN(ms) && ms > latestChangeMs;
+          })
+        : wRows;
+
+      // Count trailing consecutive cycles outside [lowerLimit..upperLimit]
+      let consecutiveBreaches = 0;
+      for (let i = relevantCycles.length - 1; i >= 0; i--) {
+        const p = Number(relevantCycles[i].pulse_count || 0);
+        if (p > upperLimit || p < lowerLimit) {
+          consecutiveBreaches++;
+        } else {
+          break;
+        }
+      }
+
+      // Red if >5 continuous breaches, Yellow if >=3 continuous breaches, Green otherwise
+      let statusColor = 'GREEN';
+      if (consecutiveBreaches > 5) {
+        statusColor = 'RED';
+        assyRed++;
+        redTools++;
+      } else if (consecutiveBreaches >= 3) {
+        statusColor = 'YELLOW';
+        assyYellow++;
+        yellowTools++;
+      } else {
+        assyGreen++;
+        greenTools++;
+      }
+
+      const lastCycle = wRows.length > 0 ? wRows[wRows.length - 1] : null;
+      return {
+        wrench_id: w.wrench_id,
+        tool_name: w.tool_name,
+        station: w.station,
+        folder: w.folder,
+        brand: w.brand,
+        line_code: w.line_code,
+        sub_assembly_id: w.sub_assembly_id,
+        sub_assembly_name: w.sub_assembly_name,
+        status_color: statusColor,
+        consecutive_breaches: consecutiveBreaches,
+        total_cycles_today: wRows.length,
+        last_pulse: lastCycle ? Number(lastCycle.pulse_count || 0) : null,
+        last_time: lastCycle ? String(lastCycle.tightening_time) : null,
+        upper_limit: upperLimit,
+        lower_limit: lowerLimit
+      };
+    });
 
     return {
       id: assy.id,
@@ -85,9 +175,18 @@ router.get('/', async (req, res) => {
       subtitle: assy.description,
       tool_count: assyTools.length,
       sub_assemblies: assy.sub_assemblies.map(s => s.name),
-      open_alerts: openAssyAlerts
+      open_alerts: openAssyAlerts,
+      green_count: assyGreen,
+      yellow_count: assyYellow,
+      red_count: assyRed,
+      tools
     };
   });
+
+  const assemblyCards = assemblyLayouts.map(({ tools, ...card }) => card);
+
+  const openAlertsCount = inMemoryAlerts.filter(a => a.status === 'OPEN').length;
+  const acknowledgedAlertsCount = inMemoryAlerts.filter(a => a.status === 'ACKNOWLEDGED').length;
 
   res.json({
     success: true,
@@ -114,7 +213,11 @@ router.get('/', async (req, res) => {
 
       open_alerts: openAlertsCount,
       acknowledged_alerts: acknowledgedAlertsCount,
-      total_alerts: inMemoryAlerts.length
+      total_alerts: inMemoryAlerts.length,
+
+      green_tools: greenTools,
+      yellow_tools: yellowTools,
+      red_tools: redTools
     },
 
     judgement_donut: [
@@ -132,6 +235,7 @@ router.get('/', async (req, res) => {
       }
     ],
 
+    assembly_layouts: assemblyLayouts,
     assembly_cards: assemblyCards,
     recent_alerts: inMemoryAlerts.filter(a => a.status !== 'CLOSED').slice(0, 5)
   });

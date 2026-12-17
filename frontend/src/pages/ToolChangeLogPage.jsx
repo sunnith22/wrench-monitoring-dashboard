@@ -9,12 +9,19 @@ export default function ToolChangeLogPage() {
   const [loading, setLoading] = useState(true);
 
   // Form Fields
+  const getCurrentLocalDateTimeInput = () => {
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  };
+
   const [selectedWrenchId, setSelectedWrenchId] = useState('');
   const [pulsesAtChange, setPulsesAtChange] = useState('');
   const [changeType, setChangeType] = useState('PLANNED_THRESHOLD');
   const [removedSerial, setRemovedSerial] = useState('');
   const [replacementSerial, setReplacementSerial] = useState('');
   const [technicianName, setTechnicianName] = useState('');
+  const [changeDateTime, setChangeDateTime] = useState(getCurrentLocalDateTimeInput);
   const [comments, setComments] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [successMsg, setSuccessMsg] = useState(null);
@@ -61,6 +68,7 @@ export default function ToolChangeLogPage() {
         removed_tool_serial: removedSerial,
         replacement_tool_serial: replacementSerial,
         technician_name: technicianName,
+        change_timestamp: changeDateTime ? new Date(changeDateTime).toISOString() : undefined,
         comments
       });
 
@@ -68,6 +76,7 @@ export default function ToolChangeLogPage() {
       setShowForm(false);
       setReplacementSerial('');
       setComments('');
+      setChangeDateTime(getCurrentLocalDateTimeInput());
       loadData();
     } catch (err) {
       alert(`Failed to record tool change: ${err.message}`);
@@ -184,6 +193,17 @@ export default function ToolChangeLogPage() {
                   value={technicianName}
                   onChange={(e) => setTechnicianName(e.target.value)}
                   placeholder="Enter technician or maintenance lead name"
+                  className="form-input"
+                  required
+                />
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Replacement Date &amp; Time (Shown on Graph):</label>
+                <input
+                  type="datetime-local"
+                  value={changeDateTime}
+                  onChange={(e) => setChangeDateTime(e.target.value)}
                   className="form-input"
                   required
                 />

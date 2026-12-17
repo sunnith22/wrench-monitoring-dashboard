@@ -15,6 +15,7 @@ import { Gauge, ZoomIn, ZoomOut, Maximize2, Minimize2, RotateCcw } from 'lucide-
 
 export default function TorqueChart({
   chartData = [],
+  toolChangeMarkers = [],
   toolName = '',
   targetTorque = 20.0,
   torqueMin = 17.0,
@@ -76,7 +77,7 @@ export default function TorqueChart({
   // Custom Dot component: Red if outside tolerance limits, cyan/emerald if within
   const CustomDot = (props) => {
     const { cx, cy, payload } = props;
-    if (!cx || !cy) return null;
+    if (!cx || !cy || payload.is_tool_change_marker || payload.torque === null || payload.torque === undefined) return null;
 
     const t = parseFloat(payload.torque);
     const isOut = t < minVal || t > maxVal;
@@ -97,6 +98,17 @@ export default function TorqueChart({
   const CustomTooltip = ({ active, payload }) => {
     if (active && payload && payload.length) {
       const data = payload[0].payload;
+      if (data.is_tool_change_marker && data.toolChangeEvent) {
+        const tc = data.toolChangeEvent;
+        return (
+          <div style={{ background: '#f0fdf4', border: '1px solid #86efac', borderRadius: '8px', padding: '10px 14px', boxShadow: 'var(--shadow-md)', fontSize: '12px' }}>
+            <div style={{ fontWeight: 800, color: '#15803d', marginBottom: '4px' }}>🔧 Tool Change Recorded ({tc.change_id})</div>
+            <div>Time: <strong>{data.time}</strong></div>
+            <div>Technician: <strong>{tc.technician_name}</strong></div>
+            <div>New Serial: <strong>{tc.replacement_tool_serial}</strong></div>
+          </div>
+        );
+      }
       const t = parseFloat(data.torque);
       const isOut = t < minVal || t > maxVal;
 
@@ -369,11 +381,30 @@ export default function TorqueChart({
               }}
             />
 
+            {toolChangeMarkers.map((tc, i) => (
+              <ReferenceLine
+                key={tc.change_id || i}
+                x={tc.markerTime}
+                stroke="#16a34a"
+                strokeWidth={2.2}
+                strokeDasharray="4 4"
+                ifOverflow="extendDomain"
+                label={{
+                  value: `Tool Change (${tc.markerTime})`,
+                  fill: '#15803d',
+                  position: 'top',
+                  fontSize: 11,
+                  fontWeight: 700
+                }}
+              />
+            ))}
+
             {showLine && (
               <Area
                 type="monotone"
                 dataKey="torque"
                 stroke="none"
+                connectNulls={true}
                 fill="url(#tngaTorqueGrad)"
               />
             )}
@@ -383,6 +414,7 @@ export default function TorqueChart({
               dataKey="torque"
               stroke={showLine ? "#0284c7" : "transparent"}
               strokeWidth={showLine ? 2 : 0}
+              connectNulls={true}
               isAnimationActive={false}
               dot={<CustomDot />}
               activeDot={{ r: 7, stroke: '#ffffff', strokeWidth: 2, fill: '#0284c7' }}
@@ -408,7 +440,11 @@ export default function TorqueChart({
       </div>
       <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <span>💡 <em>Drag the slider handles at the bottom of the graph to zoom into any time period. Drag the window to pan.</em></span>
-        <span>Showing cycles {startIndex + 1} to {(endIndex !== undefined ? endIndex : chartData.length - 1) + 1} of {chartData.length}</span>
+        <span>
+          {chartData.length > 0
+            ? `Showing cycles ${startIndex + 1} to ${(endIndex !== undefined ? endIndex : chartData.length - 1) + 1} of ${chartData.length}`
+            : 'No cycles recorded for selected date'}
+        </span>
       </div>
     </div>
   );

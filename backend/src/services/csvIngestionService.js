@@ -35,7 +35,12 @@ const path = require('path');
 const readline = require('readline');
 const { ALL_WRENCH_ASSETS, registerAutoDiscoveredWrench } = require('../data/wrenchCatalog');
 const { query, localFallbackCycles, getPostgresStatus } = require('../config/postgresDB');
-const { getToolThreshold } = require('./configService');
+const {
+  getToolThreshold,
+  getToolLowerThreshold,
+  getToolThresholdDetails,
+  getConsecutiveBreachCount
+} = require('./configService');
 const { dispatchPulseEmailAlert } = require('./emailService');
 const { recordAlert } = require('../routes/overviewRoutes');
 const { getSystemDateKeys, normalizeCsvTimestamp, extractDateIso } = require('../utils/dateUtils');
@@ -58,11 +63,6 @@ const fileLineTracker = new Map();
 const processedIndividualFiles = new Set();
 const consecutiveBreachState = new Map(); // wrenchId -> { count, pulses }
 let lastSyncedDateCompact = null;
-
-const CONSECUTIVE_BREACH_REQUIRED = Math.max(
-  1,
-  parseInt(process.env.ALERT_CONSECUTIVE_CYCLES || '5', 10)
-);
 
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -553,7 +553,7 @@ async function parseSummaryCsvFileSafely(filePath, targetDateIso = getSystemDate
  * Seeds per-wrench consecutive breach streak from PostgreSQL prior cycles on cold start
  * so sustained breaches spanning multiple sync runs / restarts are caught accurately.
  */
-async function seedBreachStateFromPostgres(wrenchId, activeLimit) {
+async function seedBreachStateFromPostgres(wrenchId, upperLimit, lowerLimit, consecutiveRequired) {
   if (consecutiveBreachState.has(wrenchId)) return;
   try {
     const res = await query(
@@ -561,7 +561,7 @@ async function seedBreachStateFromPostgres(wrenchId, activeLimit) {
        WHERE wrench_id = $1
        ORDER BY tightening_time DESC, cycle_counter DESC
        LIMIT $2;`,
-      [wrenchId, CONSECUTIVE_BREACH_REQUIRED - 1]
+      [wrenchId, Math.max(0, consecutiveRequired - 1)]
     );
     let streakCount = 0;
     const streakPulses = [];
@@ -569,7 +569,7 @@ async function seedBreachStateFromPostgres(wrenchId, activeLimit) {
       // Rows come newest-first; count contiguous trailing breaches
       for (const row of res.rows) {
         const p = Number(row.pulse_count || 0);
-        if (p > activeLimit) {
+        if (p > upperLimit || p < lowerLimit) {
           streakCount++;
           streakPulses.unshift(p);
         } else {
@@ -587,7 +587,7 @@ async function seedBreachStateFromPostgres(wrenchId, activeLimit) {
  * Inserts parsed cycles into PostgreSQL on 10.82.126.44
  * Uses ON CONFLICT (wrench_id, tightening_time, cycle_counter) DO NOTHING
  * Seamlessly clubs new data with old data without duplicate records.
- * Sends alert email ONLY when consecutive breaches >= CONSECUTIVE_BREACH_REQUIRED (default 5).
+ * Sends alert email ONLY when consecutive breaches >= configured continuous breach frequency.
  */
 async function insertCyclesToPostgres(wrench, cycles) {
   let inserted = 0;
@@ -595,6 +595,10 @@ async function insertCyclesToPostgres(wrench, cycles) {
   const pgStatus = getPostgresStatus();
   const isPgLive = pgStatus.connected && pgStatus.tablesReady;
   const activeLimit = getToolThreshold(wrench.wrench_id) || wrench.default_pulse_threshold || 25;
+  const lowerLimit = getToolLowerThreshold(wrench.wrench_id);
+  const thresholdDetails = getToolThresholdDetails(wrench.wrench_id);
+  const toolEmailEnabled = thresholdDetails?.email_trigger_enabled !== false;
+  const consecutiveRequired = getConsecutiveBreachCount();
 
   // Sort chronologically so consecutive breach verification reflects true tightening sequence
   const orderedCycles = [...cycles].sort((a, b) => {
@@ -602,12 +606,17 @@ async function insertCyclesToPostgres(wrench, cycles) {
     return cmp !== 0 ? cmp : (Number(a.cycleCounter || 0) - Number(b.cycleCounter || 0));
   });
 
-  if (isPgLive && !consecutiveBreachState.has(wrench.wrench_id) && orderedCycles.some(c => c.pulseCount > activeLimit)) {
-    await seedBreachStateFromPostgres(wrench.wrench_id, activeLimit);
+  if (
+    isPgLive &&
+    !consecutiveBreachState.has(wrench.wrench_id) &&
+    orderedCycles.some(c => c.pulseCount > activeLimit || c.pulseCount < lowerLimit)
+  ) {
+    await seedBreachStateFromPostgres(wrench.wrench_id, activeLimit, lowerLimit, consecutiveRequired);
   }
 
   for (const c of orderedCycles) {
-    const pulseStatus = c.pulseCount > activeLimit
+    const isPulseBreach = c.pulseCount > activeLimit || c.pulseCount < lowerLimit;
+    const pulseStatus = isPulseBreach
       ? 'CRITICAL'
       : (c.pulseCount >= activeLimit - 3 ? 'WARNING' : 'NORMAL');
     const torqueStatus = c.judgement === 'NG' ? 'NG' : 'OK';
@@ -684,14 +693,14 @@ async function insertCyclesToPostgres(wrench, cycles) {
       if (rowInserted) {
         const streak = consecutiveBreachState.get(wrench.wrench_id) || { count: 0, pulses: [] };
 
-        if (c.pulseCount > activeLimit) {
+        if (isPulseBreach) {
           streak.count += 1;
           streak.pulses.push(c.pulseCount);
-          if (streak.pulses.length > CONSECUTIVE_BREACH_REQUIRED) {
+          while (streak.pulses.length > consecutiveRequired) {
             streak.pulses.shift();
           }
 
-          if (streak.count >= CONSECUTIVE_BREACH_REQUIRED) {
+          if (streak.count >= consecutiveRequired) {
             recordAlert({
               wrench_id: wrench.wrench_id,
               tool_name: wrench.tool_name,
@@ -706,42 +715,45 @@ async function insertCyclesToPostgres(wrench, cycles) {
               unit: 'pulses',
               engine_number: engineNo,
               work_no: rawWork,
-              investigation_notes: `Consecutive pulse breaches (${streak.pulses.join(', ')}) exceeded limit ${activeLimit}.`
+              investigation_notes: `Consecutive pulse limit breaches (${streak.pulses.join(', ')}) outside allowed range [${lowerLimit}–${activeLimit}].`
             });
 
-            try {
-              const mailRes = await dispatchPulseEmailAlert({
-                wrenchId: wrench.wrench_id,
-                toolName: wrench.tool_name,
-                station: wrench.station,
-                folder: wrench.folder,
-                measuredPulse: c.pulseCount,
-                pulseLimit: activeLimit,
-                torque: c.torque,
-                angle: c.angle,
-                engineNumber: engineNo,
-                timestamp: c.tighteningTime,
-                consecutiveBreaches: streak.count,
-                recentPulses: [...streak.pulses]
-              });
-              if (mailRes?.status === 'SENT') {
-                lastSyncStats.alertsTriggered++;
+            if (toolEmailEnabled) {
+              try {
+                const mailRes = await dispatchPulseEmailAlert({
+                  wrenchId: wrench.wrench_id,
+                  toolName: wrench.tool_name,
+                  station: wrench.station,
+                  folder: wrench.folder,
+                  measuredPulse: c.pulseCount,
+                  pulseLimit: activeLimit,
+                  lowerLimit,
+                  torque: c.torque,
+                  angle: c.angle,
+                  engineNumber: engineNo,
+                  timestamp: c.tighteningTime,
+                  consecutiveBreaches: streak.count,
+                  recentPulses: [...streak.pulses]
+                });
+                if (mailRes?.status === 'SENT') {
+                  lastSyncStats.alertsTriggered++;
+                }
+              } catch (alertErr) {
+                console.warn(`[Alert Dispatch Warning]:`, alertErr.message);
               }
-            } catch (alertErr) {
-              console.warn(`[Alert Dispatch Warning]:`, alertErr.message);
             }
             // Reset streak after sustained alert evaluation so next alert requires fresh sustained breaches
             streak.count = 0;
             streak.pulses = [];
           } else {
             console.log(
-              `⏳ [Consecutive Check] ${wrench.wrench_id}: pulse=${c.pulseCount} > limit=${activeLimit} (${streak.count}/${CONSECUTIVE_BREACH_REQUIRED} consecutive — watching next cycles).`
+              `⏳ [Consecutive Check] ${wrench.wrench_id}: pulse=${c.pulseCount} outside [${lowerLimit}..${activeLimit}] (${streak.count}/${consecutiveRequired} consecutive — watching next cycles).`
             );
           }
         } else {
           if (streak.count > 0) {
             console.log(
-              `✅ [Consecutive Check Cleared] ${wrench.wrench_id}: pulse=${c.pulseCount} <= limit=${activeLimit} (resetting streak from ${streak.count} to 0).`
+              `✅ [Consecutive Check Cleared] ${wrench.wrench_id}: pulse=${c.pulseCount} within [${lowerLimit}..${activeLimit}] (resetting streak from ${streak.count} to 0).`
             );
           }
           streak.count = 0;

@@ -1,30 +1,19 @@
 const express = require('express');
 const router = express.Router();
 const { ALL_WRENCH_ASSETS } = require('../data/wrenchCatalog');
-
-// In-Memory store for real Tool Change History (starts empty; populated strictly from operator entries)
-const inMemoryToolChanges = [];
+const configService = require('../services/configService');
 
 /**
- * GET /api/tool-changes - List all manual tool changes
+ * GET /api/tool-changes - List all manual tool changes (persisted in runtimeConfig)
  */
 router.get('/', (req, res) => {
-  const { wrench_id, change_type } = req.query;
-
-  let filtered = [...inMemoryToolChanges];
-
-  if (wrench_id && wrench_id !== 'ALL') {
-    filtered = filtered.filter(tc => tc.wrench_id === wrench_id);
-  }
-
-  if (change_type && change_type !== 'ALL') {
-    filtered = filtered.filter(tc => tc.change_type === change_type);
-  }
+  const { wrench_id, change_type, date } = req.query;
+  const filtered = configService.getToolChanges({ wrench_id, change_type, date });
 
   res.json({
     success: true,
     count: filtered.length,
-    data: filtered.sort((a, b) => new Date(b.change_timestamp) - new Date(a.change_timestamp))
+    data: filtered
   });
 });
 
@@ -40,10 +29,18 @@ router.post('/', (req, res) => {
       removed_tool_serial,
       replacement_tool_serial,
       technician_name,
-      comments
+      comments,
+      change_timestamp
     } = req.body;
 
-    if (!wrench_id || !pulses_at_change || !replacement_tool_serial || !technician_name) {
+    if (
+      !wrench_id ||
+      pulses_at_change === undefined ||
+      pulses_at_change === null ||
+      pulses_at_change === '' ||
+      !replacement_tool_serial ||
+      !technician_name
+    ) {
       return res.status(400).json({
         success: false,
         message: 'Required fields: wrench_id, pulses_at_change, replacement_tool_serial, technician_name.'
@@ -55,27 +52,24 @@ router.post('/', (req, res) => {
       return res.status(404).json({ success: false, message: `Wrench '${wrench_id}' not found in Asset Register.` });
     }
 
-    const newRecord = {
-      change_id: `TC-${new Date().getFullYear()}-${String(inMemoryToolChanges.length + 1).padStart(3, '0')}`,
+    const newRecord = configService.addToolChange({
       wrench_id,
       tool_name: wrench.tool_name,
       assembly_name: wrench.assembly_name,
       sub_assembly_name: wrench.sub_assembly_name,
       station: wrench.station,
-      change_timestamp: new Date(),
-      pulses_at_change: Number(pulses_at_change),
+      change_timestamp: change_timestamp || new Date().toISOString(),
+      pulses_at_change: Number(pulses_at_change) || 0,
       change_type: change_type || 'PLANNED_THRESHOLD',
       removed_tool_serial: removed_tool_serial || wrench.tool_serial,
       replacement_tool_serial,
       technician_name,
       comments: comments || ''
-    };
+    });
 
     // Update in-memory asset register serial & reset accumulated pulses
     wrench.tool_serial = replacement_tool_serial;
     wrench.accumulated_pulses = 0;
-
-    inMemoryToolChanges.unshift(newRecord);
 
     res.status(201).json({
       success: true,

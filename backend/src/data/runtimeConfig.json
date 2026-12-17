@@ -49,7 +49,8 @@
       "torque_max": 9.5,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-05T08:15:00.000Z",
-      "updated_by": "admin"
+      "updated_by": "admin",
+      "pulse_lower_limit": 4
     },
     "URYU_STCam_housing_sub_assy_F005": {
       "wrench_id": "URYU_STCam_housing_sub_assy_F005",
@@ -64,7 +65,8 @@
       "target_torque": 14.5,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.646Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_STCam_housing_sub_assy_F006": {
       "wrench_id": "URYU_STCam_housing_sub_assy_F006",
@@ -79,7 +81,8 @@
       "target_torque": 10,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.646Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_STBlock_sub_assy_F007": {
       "wrench_id": "URYU_STBlock_sub_assy_F007",
@@ -94,7 +97,8 @@
       "target_torque": 18,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.646Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST51_F017": {
       "wrench_id": "URYU_ST51_F017",
@@ -109,7 +113,8 @@
       "target_torque": 20,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.646Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_STBlock_sub_assy_F015": {
       "wrench_id": "URYU_STBlock_sub_assy_F015",
@@ -124,7 +129,8 @@
       "target_torque": 21,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.646Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_STBlock_sub_assy_F040": {
       "wrench_id": "URYU_STBlock_sub_assy_F040",
@@ -139,7 +145,8 @@
       "target_torque": 12,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.646Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST1_F059": {
       "wrench_id": "URYU_ST1_F059",
@@ -154,7 +161,8 @@
       "target_torque": 28,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.646Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST31_F021": {
       "wrench_id": "URYU_ST31_F021",
@@ -169,7 +177,8 @@
       "target_torque": 9.5,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.646Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST23_F022": {
       "wrench_id": "URYU_ST23_F022",
@@ -184,7 +193,8 @@
       "target_torque": 21,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.646Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST23_F023": {
       "wrench_id": "URYU_ST23_F023",
@@ -199,7 +209,8 @@
       "target_torque": 21,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.646Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST21_F024": {
       "wrench_id": "URYU_ST21_F024",
@@ -214,7 +225,8 @@
       "target_torque": 16,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.646Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST21_F025": {
       "wrench_id": "URYU_ST21_F025",
@@ -229,7 +241,8 @@
       "target_torque": 16,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.646Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST23_F026": {
       "wrench_id": "URYU_ST23_F026",
@@ -244,7 +257,8 @@
       "target_torque": 27,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.646Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST1_F027": {
       "wrench_id": "URYU_ST1_F027",
@@ -259,7 +273,8 @@
       "target_torque": 30,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.646Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_STBlock_sub_assy_F018": {
       "wrench_id": "URYU_STBlock_sub_assy_F018",
@@ -274,7 +289,8 @@
       "target_torque": 15,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.646Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST46_F029": {
       "wrench_id": "URYU_ST46_F029",
@@ -289,7 +305,8 @@
       "target_torque": 10,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.646Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST46_F019": {
       "wrench_id": "URYU_ST46_F019",
@@ -304,7 +321,8 @@
       "target_torque": 11,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.646Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_STHead_sub_assy_F012": {
       "wrench_id": "URYU_STHead_sub_assy_F012",
@@ -319,7 +337,8 @@
       "target_torque": 24,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.646Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST57_F030": {
       "wrench_id": "URYU_ST57_F030",
@@ -334,7 +353,8 @@
       "target_torque": 12,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.646Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST52_F031": {
       "wrench_id": "URYU_ST52_F031",
@@ -349,7 +369,8 @@
       "target_torque": 24,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.646Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST55_F032": {
       "wrench_id": "URYU_ST55_F032",
@@ -364,7 +385,8 @@
       "target_torque": 16,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.646Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_STHead_sub_assy_F011": {
       "wrench_id": "URYU_STHead_sub_assy_F011",
@@ -379,7 +401,8 @@
       "target_torque": 21,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.646Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_STHead_sub_assy_F010": {
       "wrench_id": "URYU_STHead_sub_assy_F010",
@@ -394,7 +417,8 @@
       "target_torque": 15,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.646Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST52_F033": {
       "wrench_id": "URYU_ST52_F033",
@@ -409,7 +433,8 @@
       "target_torque": 10,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.646Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST52_F034": {
       "wrench_id": "URYU_ST52_F034",
@@ -424,7 +449,8 @@
       "target_torque": 10,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.646Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST22_F035": {
       "wrench_id": "URYU_ST22_F035",
@@ -439,7 +465,8 @@
       "target_torque": 10,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.646Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST43_F014": {
       "wrench_id": "URYU_ST43_F014",
@@ -454,7 +481,8 @@
       "target_torque": 15,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.647Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST28_F038": {
       "wrench_id": "URYU_ST28_F038",
@@ -469,7 +497,8 @@
       "target_torque": 18,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.647Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST56_F041": {
       "wrench_id": "URYU_ST56_F041",
@@ -484,7 +513,8 @@
       "target_torque": 9.5,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.647Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST59_F042": {
       "wrench_id": "URYU_ST59_F042",
@@ -499,7 +529,8 @@
       "target_torque": 12,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.647Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST62_F043": {
       "wrench_id": "URYU_ST62_F043",
@@ -514,7 +545,8 @@
       "target_torque": 25,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.647Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST62_F044": {
       "wrench_id": "URYU_ST62_F044",
@@ -529,7 +561,8 @@
       "target_torque": 12,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.647Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST58_F046": {
       "wrench_id": "URYU_ST58_F046",
@@ -544,7 +577,8 @@
       "target_torque": 13,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.647Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST61_F047": {
       "wrench_id": "URYU_ST61_F047",
@@ -559,7 +593,8 @@
       "target_torque": 24,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.647Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST61_F048": {
       "wrench_id": "URYU_ST61_F048",
@@ -574,7 +609,8 @@
       "target_torque": 11,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.647Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST59_F052": {
       "wrench_id": "URYU_ST59_F052",
@@ -589,7 +625,8 @@
       "target_torque": 13,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.647Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST59_F013": {
       "wrench_id": "URYU_ST59_F013",
@@ -604,7 +641,8 @@
       "target_torque": 24,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.647Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST26_F054": {
       "wrench_id": "URYU_ST26_F054",
@@ -619,7 +657,8 @@
       "target_torque": 35,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.647Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST58_F055": {
       "wrench_id": "URYU_ST58_F055",
@@ -634,7 +673,8 @@
       "target_torque": 28,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.647Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST7_F057": {
       "wrench_id": "URYU_ST7_F057",
@@ -649,7 +689,8 @@
       "target_torque": 32,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.647Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST51_F058": {
       "wrench_id": "URYU_ST51_F058",
@@ -664,7 +705,8 @@
       "target_torque": 10,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.647Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST62_F063": {
       "wrench_id": "URYU_ST62_F063",
@@ -679,7 +721,8 @@
       "target_torque": 10,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.647Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST22_F062": {
       "wrench_id": "URYU_ST22_F062",
@@ -694,7 +737,8 @@
       "target_torque": 10,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.647Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_STCam_housing_sub_assy_F009": {
       "wrench_id": "URYU_STCam_housing_sub_assy_F009",
@@ -709,7 +753,8 @@
       "target_torque": 10,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.647Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST26_F060": {
       "wrench_id": "URYU_ST26_F060",
@@ -724,7 +769,8 @@
       "target_torque": 18,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.647Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST51_F064": {
       "wrench_id": "URYU_ST51_F064",
@@ -739,7 +785,8 @@
       "target_torque": 20,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.647Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST7_F072": {
       "wrench_id": "URYU_ST7_F072",
@@ -754,7 +801,8 @@
       "target_torque": 10,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.647Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "YOKOTA_ST20_F0257": {
       "wrench_id": "YOKOTA_ST20_F0257",
@@ -769,7 +817,8 @@
       "target_torque": 40,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.647Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "YOKOTA_ST53_F0103": {
       "wrench_id": "YOKOTA_ST53_F0103",
@@ -784,7 +833,8 @@
       "target_torque": 11,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.647Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "YOKOTA_ST43_F0230": {
       "wrench_id": "YOKOTA_ST43_F0230",
@@ -799,7 +849,8 @@
       "target_torque": 19,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.647Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "YOKOTA_ST17_F0039": {
       "wrench_id": "YOKOTA_ST17_F0039",
@@ -814,7 +865,8 @@
       "target_torque": 15,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.647Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "YOKOTA_ST58_F0250": {
       "wrench_id": "YOKOTA_ST58_F0250",
@@ -829,7 +881,8 @@
       "target_torque": 25,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.647Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "YOKOTA_ST45_F0104": {
       "wrench_id": "YOKOTA_ST45_F0104",
@@ -844,7 +897,8 @@
       "target_torque": 14,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.647Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "YOKOTA_ST61_F0255": {
       "wrench_id": "YOKOTA_ST61_F0255",
@@ -859,7 +913,8 @@
       "target_torque": 21,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.647Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "YOKOTA_ST60_F0240": {
       "wrench_id": "YOKOTA_ST60_F0240",
@@ -874,7 +929,8 @@
       "target_torque": 21,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.647Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "YOKOTA_ST59_F0053": {
       "wrench_id": "YOKOTA_ST59_F0053",
@@ -889,7 +945,8 @@
       "target_torque": 24,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.647Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "YOKOTA_ST61_F0102": {
       "wrench_id": "YOKOTA_ST61_F0102",
@@ -904,7 +961,8 @@
       "target_torque": 17,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-04T02:55:31.647Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     },
     "URYU_ST61_F056": {
       "wrench_id": "URYU_ST61_F056",
@@ -919,7 +977,8 @@
       "target_torque": 28,
       "email_trigger_enabled": true,
       "updated_at": "2026-11-30T04:11:19.567Z",
-      "updated_by": "System Initializer"
+      "updated_by": "System Initializer",
+      "pulse_lower_limit": 4
     }
   },
   "emailConfig": {
@@ -929,7 +988,8 @@
     ],
     "cooldownMinutes": 10,
     "sendOnWarning": true,
-    "sendOnCritical": true
+    "sendOnCritical": true,
+    "consecutiveBreachCount": 5
   },
   "auditLogs": [
     {
@@ -1016,5 +1076,6 @@
       "user": "Admin",
       "timestamp": "2026-11-04T02:56:11.755Z"
     }
-  ]
+  ],
+  "toolChanges": []
 }

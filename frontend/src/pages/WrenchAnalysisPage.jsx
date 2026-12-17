@@ -68,8 +68,9 @@ export default function WrenchAnalysisPage({ wrenchId, onSelectWrench }) {
       .finally(() => setLoading(false));
   }, [selectedId, selectedDate]);
 
-  const { wrench, analytics, recent_operations = [] } = wrenchData || {};
-  const thresholdMax = wrench?.default_pulse_threshold || 25;
+  const { wrench, analytics, tool_changes = [], recent_operations = [] } = wrenchData || {};
+  const thresholdMax = wrench?.pulse_upper_limit ?? wrench?.default_pulse_threshold ?? 25;
+  const thresholdMin = wrench?.pulse_lower_limit ?? wrench?.pulse_threshold_details?.pulse_lower_limit ?? 4;
   const chartData = analytics?.chartData || [];
   const dailyAverages = analytics?.dailyAverages || [];
 
@@ -78,19 +79,53 @@ export default function WrenchAnalysisPage({ wrenchId, onSelectWrench }) {
     return chartData.filter(d => (d.pulse_count || 0) >= 4);
   }, [chartData, filterAborts]);
 
-  // Keep brush indices updated when chartData changes
+  const { mergedChartData, toolChangeMarkers } = React.useMemo(() => {
+    const combined = displayedChartData.map(d => ({ ...d }));
+    const markers = [];
+
+    for (const tc of (tool_changes || [])) {
+      const localTs = tc.local_timestamp || '';
+      const markerTime =
+        tc.time ||
+        (localTs.length >= 19
+          ? localTs.slice(11, 19)
+          : new Date(tc.change_timestamp).toTimeString().slice(0, 8));
+      const sortTs = localTs || `${selectedDate} ${markerTime}`;
+
+      const exactExisting = combined.find(d => d.time === markerTime);
+      if (exactExisting) {
+        exactExisting.toolChangeEvent = tc;
+      } else {
+        combined.push({
+          index: null,
+          timestamp: sortTs,
+          time: markerTime,
+          pulse_count: null,
+          torque: null,
+          is_tool_change_marker: true,
+          toolChangeEvent: tc
+        });
+      }
+      markers.push({ ...tc, markerTime });
+    }
+
+    combined.sort((a, b) => String(a.timestamp || '').localeCompare(String(b.timestamp || '')));
+    return { mergedChartData: combined, toolChangeMarkers: markers };
+  }, [displayedChartData, tool_changes, selectedDate]);
+
+  // Keep brush indices updated when mergedChartData changes
   useEffect(() => {
-    if (displayedChartData && displayedChartData.length > 0) {
+    if (mergedChartData && mergedChartData.length > 0) {
       setPulseStartIndex(0);
-      setPulseEndIndex(displayedChartData.length - 1);
+      setPulseEndIndex(mergedChartData.length - 1);
     } else {
       setPulseStartIndex(0);
       setPulseEndIndex(undefined);
     }
-  }, [displayedChartData.length]);
+  }, [mergedChartData.length]);
 
   const handleZoomPulseIn = () => {
-    const total = displayedChartData.length;
+    const total = mergedChartData.length;
     if (total <= 6) return;
     const start = pulseStartIndex ?? 0;
     const end = pulseEndIndex ?? (total - 1);
@@ -102,7 +137,7 @@ export default function WrenchAnalysisPage({ wrenchId, onSelectWrench }) {
   };
 
   const handleZoomPulseOut = () => {
-    const total = displayedChartData.length;
+    const total = mergedChartData.length;
     const start = pulseStartIndex ?? 0;
     const end = pulseEndIndex ?? (total - 1);
     const span = end - start;
@@ -112,7 +147,7 @@ export default function WrenchAnalysisPage({ wrenchId, onSelectWrench }) {
   };
 
   const handleZoomPulsePreset = (count) => {
-    const total = displayedChartData.length;
+    const total = mergedChartData.length;
     if (!count || total <= count) {
       setPulseStartIndex(0);
       setPulseEndIndex(total - 1);
@@ -215,8 +250,10 @@ export default function WrenchAnalysisPage({ wrenchId, onSelectWrench }) {
             </div>
             <div style={{ width: '1px', height: '14px', background: 'var(--border-color)' }} />
             <div>
-              <span style={{ color: 'var(--text-muted)' }}>Threshold Limit: </span>
-              <strong style={{ color: 'var(--accent-red-text)' }}>{thresholdMax} Pulses</strong>
+              <span style={{ color: 'var(--text-muted)' }}>Pulse Limits: </span>
+              <strong style={{ color: '#b45309' }}>{thresholdMin} (Lower)</strong>
+              <span style={{ color: 'var(--text-muted)' }}> – </span>
+              <strong style={{ color: 'var(--accent-red-text)' }}>{thresholdMax} (Upper)</strong>
             </div>
           </div>
         )}
@@ -263,10 +300,10 @@ export default function WrenchAnalysisPage({ wrenchId, onSelectWrench }) {
                 </span>
               </div>
               <div style={{ marginTop: '10px', fontSize: '12px' }}>
-                {(analytics?.lastPulse || 0) > thresholdMax ? (
-                  <span style={{ color: 'var(--accent-red-text)', fontWeight: 600 }}>⚠️ Exceeded Threshold!</span>
+                {analytics?.totalCount > 0 && ((analytics?.lastPulse || 0) > thresholdMax || (analytics?.lastPulse || 0) < thresholdMin) ? (
+                  <span style={{ color: 'var(--accent-red-text)', fontWeight: 600 }}>⚠️ Outside Pulse Limits!</span>
                 ) : (
-                  <span style={{ color: 'var(--accent-green-text)', fontWeight: 500 }}>✓ Within Safe Limits</span>
+                  <span style={{ color: 'var(--accent-green-text)', fontWeight: 500 }}>✓ Within Safe Limits [{thresholdMin}–{thresholdMax}]</span>
                 )}
               </div>
             </div>
@@ -315,8 +352,10 @@ export default function WrenchAnalysisPage({ wrenchId, onSelectWrench }) {
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '14px', fontSize: '12px', flexWrap: 'wrap' }}>
                 <span style={{ color: 'var(--accent-blue)', fontWeight: 600 }}>● OK Pulse</span>
-                <span style={{ color: 'var(--accent-red-text)', fontWeight: 600 }}>● Threshold Breach</span>
-                <span style={{ color: 'var(--accent-red-text)' }}>--- Limit ({thresholdMax})</span>
+                <span style={{ color: 'var(--accent-red-text)', fontWeight: 600 }}>● Limit Breach</span>
+                <span style={{ color: 'var(--accent-red-text)' }}>--- Upper ({thresholdMax})</span>
+                <span style={{ color: '#b45309' }}>--- Lower ({thresholdMin})</span>
+                <span style={{ color: '#15803d', fontWeight: 600 }}>┆ Tool Change</span>
               </div>
             </div>
 
@@ -448,7 +487,7 @@ export default function WrenchAnalysisPage({ wrenchId, onSelectWrench }) {
 
             <div style={{ width: '100%', height: '340px' }}>
               <ResponsiveContainer width="100%" height="100%">
-                <ComposedChart data={displayedChartData} margin={{ top: 10, right: 30, left: 0, bottom: 10 }}>
+                <ComposedChart data={mergedChartData} margin={{ top: 18, right: 30, left: 0, bottom: 10 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                   <XAxis dataKey="time" stroke="#94a3b8" fontSize={11} tickLine={false} dy={8} />
                   <YAxis
@@ -462,29 +501,74 @@ export default function WrenchAnalysisPage({ wrenchId, onSelectWrench }) {
                     content={({ active, payload }) => {
                       if (active && payload && payload.length) {
                         const d = payload[0].payload;
+                        if (d.is_tool_change_marker && d.toolChangeEvent) {
+                          const tc = d.toolChangeEvent;
+                          return (
+                            <div style={{ background: '#f0fdf4', padding: '10px 14px', borderRadius: '8px', border: '1px solid #86efac', boxShadow: 'var(--shadow-md)', fontSize: '12px' }}>
+                              <div style={{ fontWeight: 800, color: '#15803d', marginBottom: '4px' }}>🔧 Tool Change Recorded ({tc.change_id})</div>
+                              <div>Time: <strong>{d.time}</strong></div>
+                              <div>Reason: <strong>{tc.change_type}</strong></div>
+                              <div>Technician: <strong>{tc.technician_name}</strong></div>
+                              <div>New Serial: <strong>{tc.replacement_tool_serial}</strong></div>
+                            </div>
+                          );
+                        }
+                        const isBreach = d.pulse_count > thresholdMax || d.pulse_count < thresholdMin;
                         return (
                           <div style={{ background: '#ffffff', padding: '10px 14px', borderRadius: '8px', border: '1px solid var(--border-color)', boxShadow: 'var(--shadow-md)', fontSize: '12px' }}>
                             <div style={{ fontWeight: 700, marginBottom: '4px' }}>Cycle #{d.index} • Engine: {d.engine_number}</div>
-                            <div>Pulse Count: <strong style={{ color: d.is_breach ? 'var(--accent-red-text)' : 'var(--accent-blue)' }}>{d.pulse_count}</strong></div>
+                            <div>Pulse Count: <strong style={{ color: isBreach ? 'var(--accent-red-text)' : 'var(--accent-blue)' }}>{d.pulse_count}</strong> (Limits: {thresholdMin}–{thresholdMax})</div>
                             <div>Torque: <strong>{d.torque} N·m</strong> • Angle: <strong>{d.angle}°</strong></div>
                             <div>Time: <strong>{d.tightening_time}s</strong></div>
+                            {d.toolChangeEvent && (
+                              <div style={{ marginTop: '4px', color: '#15803d', fontWeight: 700 }}>
+                                🔧 Tool Change at {d.time}: {d.toolChangeEvent.change_id}
+                              </div>
+                            )}
                           </div>
                         );
                       }
                       return null;
                     }}
                   />
-                  <ReferenceLine y={thresholdMax} stroke="#ef4444" strokeDasharray="5 5" strokeWidth={1.8} label={{ value: `Limit: ${thresholdMax}`, fill: '#dc2626', fontSize: 11, fontWeight: 700 }} />
+                  <ReferenceLine
+                    y={thresholdMax}
+                    stroke="#ef4444"
+                    strokeDasharray="5 5"
+                    strokeWidth={1.8}
+                    label={{ value: `Upper Limit: ${thresholdMax}`, fill: '#dc2626', fontSize: 11, fontWeight: 700, position: 'insideTopRight' }}
+                  />
+                  <ReferenceLine
+                    y={thresholdMin}
+                    stroke="#f59e0b"
+                    strokeDasharray="5 5"
+                    strokeWidth={1.8}
+                    label={{ value: `Lower Limit: ${thresholdMin}`, fill: '#b45309', fontSize: 11, fontWeight: 700, position: 'insideBottomRight' }}
+                  />
+                  {toolChangeMarkers.map((tc, i) => (
+                    <ReferenceLine
+                      key={tc.change_id || i}
+                      x={tc.markerTime}
+                      stroke="#16a34a"
+                      strokeWidth={2.2}
+                      strokeDasharray="4 4"
+                      ifOverflow="extendDomain"
+                      label={{ value: `Tool Change (${tc.markerTime})`, fill: '#15803d', fontSize: 11, fontWeight: 700, position: 'top' }}
+                    />
+                  ))}
                   <Line
                     type="monotone"
                     dataKey="pulse_count"
                     stroke={showLine ? "#3b82f6" : "transparent"}
                     strokeWidth={showLine ? 1.5 : 0}
+                    connectNulls={true}
                     isAnimationActive={false}
                     dot={(props) => {
                       const { cx, cy, payload } = props;
-                      if (!cx || !cy) return null;
-                      const isBreach = payload.pulse_count > thresholdMax;
+                      if (!cx || !cy || payload.is_tool_change_marker || payload.pulse_count === null || payload.pulse_count === undefined) {
+                        return null;
+                      }
+                      const isBreach = payload.pulse_count > thresholdMax || payload.pulse_count < thresholdMin;
                       return <circle cx={cx} cy={cy} r={isBreach ? 5.5 : 3.5} fill={isBreach ? '#ef4444' : '#2563eb'} stroke="#ffffff" strokeWidth={1.5} />;
                     }}
                   />
@@ -509,15 +593,18 @@ export default function WrenchAnalysisPage({ wrenchId, onSelectWrench }) {
               <span>💡 <em>Drag the slider handles at the bottom of the graph to zoom into any time period. Drag the window to pan.</em></span>
               <span>
                 {displayedChartData.length > 0
-                  ? `Showing cycles ${pulseStartIndex + 1} to ${(pulseEndIndex !== undefined ? pulseEndIndex : displayedChartData.length - 1) + 1} of ${displayedChartData.length}`
-                  : 'No cycles recorded for selected date'}
+                  ? `Showing cycles ${pulseStartIndex + 1} to ${(pulseEndIndex !== undefined ? pulseEndIndex : mergedChartData.length - 1) + 1} of ${displayedChartData.length}`
+                  : toolChangeMarkers.length > 0
+                    ? `${toolChangeMarkers.length} tool change marker(s) logged on ${selectedDate}`
+                    : 'No cycles recorded for selected date'}
               </span>
             </div>
           </div>
 
           {/* 3B. Torque vs Time Graph (Section 2.5 E) */}
           <TorqueChart
-            chartData={displayedChartData}
+            chartData={mergedChartData}
+            toolChangeMarkers={toolChangeMarkers}
             toolName={wrench?.tool_name || ''}
             targetTorque={wrench?.approved_torque_target ?? 0}
             torqueMin={wrench?.approved_torque_min ?? 0}

@@ -301,11 +301,11 @@ router.get('/thresholds', (req, res) => {
   }
 });
 
-// PUT update threshold for a specific tool (e.g. change 25 to 26!)
+// PUT update threshold for a specific tool (upper limit, lower limit, torque, email)
 router.put('/thresholds/:wrenchId', requireAdminAuth, (req, res) => {
   try {
     const { wrenchId } = req.params;
-    const { pulse_limit, warning_limit, email_trigger_enabled, target_torque, torque_min, torque_max } = req.body;
+    const { pulse_limit, pulse_lower_limit, warning_limit, email_trigger_enabled, target_torque, torque_min, torque_max } = req.body;
 
     if (pulse_limit === undefined) {
       return res.status(400).json({ success: false, message: 'pulse_limit is required' });
@@ -313,13 +313,13 @@ router.put('/thresholds/:wrenchId', requireAdminAuth, (req, res) => {
 
     const updated = configService.updateToolThreshold(
       wrenchId,
-      { pulse_limit, warning_limit, email_trigger_enabled, target_torque, torque_min, torque_max },
+      { pulse_limit, pulse_lower_limit, warning_limit, email_trigger_enabled, target_torque, torque_min, torque_max },
       req.adminUser
     );
 
     res.json({
       success: true,
-      message: `Pulse count limit for ${updated.tool_name} successfully updated to ${updated.pulse_limit}!`,
+      message: `Pulse count limits for ${updated.tool_name} successfully updated (${updated.pulse_lower_limit} - ${updated.pulse_limit})!`,
       data: updated
     });
   } catch (err) {
@@ -330,14 +330,14 @@ router.put('/thresholds/:wrenchId', requireAdminAuth, (req, res) => {
 // Bulk Update
 router.put('/thresholds-bulk', requireAdminAuth, (req, res) => {
   try {
-    const { wrenchIds, delta, pulse_limit, email_trigger_enabled } = req.body;
+    const { wrenchIds, delta, lower_delta, pulse_limit, pulse_lower_limit, email_trigger_enabled } = req.body;
     if (!Array.isArray(wrenchIds) || wrenchIds.length === 0) {
       return res.status(400).json({ success: false, message: 'wrenchIds array is required' });
     }
 
     const updated = configService.bulkUpdateThresholds(
       wrenchIds,
-      { delta, pulse_limit, email_trigger_enabled },
+      { delta, lower_delta, pulse_limit, pulse_lower_limit, email_trigger_enabled },
       req.adminUser
     );
 

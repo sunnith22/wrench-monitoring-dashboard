@@ -72,6 +72,7 @@ async function dispatchPulseEmailAlert({
   folder,
   measuredPulse,
   pulseLimit,
+  lowerLimit = null,
   engineNumber = 'NG60201',
   torque = 22.0,
   angle = 45.0,
@@ -104,7 +105,10 @@ async function dispatchPulseEmailAlert({
   }
 
   const smtp = getSmtpCredentials();
-  const subject = `[TNGA Alert] Station ${station} - ${toolName}: ${measuredPulse} pulses (Limit: ${pulseLimit})`;
+  const limitLabel = lowerLimit !== null && lowerLimit !== undefined
+    ? `${lowerLimit}–${pulseLimit}`
+    : `${pulseLimit}`;
+  const subject = `[TNGA Alert] Station ${station} - ${toolName}: ${measuredPulse} pulses (Limit: ${limitLabel})`;
   const streakLine = consecutiveBreaches > 1
     ? `Sustained Breach: ${consecutiveBreaches} consecutive cycles (${recentPulses.join(', ')})`
     : '';
@@ -117,7 +121,7 @@ async function dispatchPulseEmailAlert({
     ``,
     `Tool: ${toolName} (${wrenchId})`,
     `Station: ${station} | Folder: ${folder}`,
-    `Measured Pulses: ${measuredPulse} (Limit: ${pulseLimit})`,
+    `Measured Pulses: ${measuredPulse} (Limit: ${limitLabel})`,
     ...(streakLine ? [streakLine] : []),
     `Torque: ${torque} N·m`,
     `Time: ${timestamp}`,
@@ -131,7 +135,7 @@ async function dispatchPulseEmailAlert({
       <p>
         <strong>Tool:</strong> ${toolName} (${wrenchId})<br>
         <strong>Station:</strong> ${station} | <strong>Folder:</strong> ${folder}<br>
-        <strong>Measured Pulses:</strong> <span style="color: #dc2626;"><strong>${measuredPulse}</strong></span> (Limit: ${pulseLimit})<br>
+        <strong>Measured Pulses:</strong> <span style="color: #dc2626;"><strong>${measuredPulse}</strong></span> (Limit: ${limitLabel})<br>
         ${streakHtml}<strong>Torque:</strong> ${torque} N·m<br>
         <strong>Time:</strong> ${timestamp}
       </p>

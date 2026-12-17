@@ -1,5 +1,5 @@
 
-function calculateWrenchAnalytics(records, thresholdMax) {
+function calculateWrenchAnalytics(records, thresholdMax, thresholdMin = 4) {
   if (!records || records.length === 0) {
     return {
       totalCount: 0,
@@ -13,6 +13,8 @@ function calculateWrenchAnalytics(records, thresholdMax) {
       ngCount: 0,
       okPercentage: 100,
       ngPercentage: 0,
+      thresholdMax,
+      thresholdMin,
       chartData: [],
       dailyAverages: [],
       thresholdBreaches: [],
@@ -46,7 +48,7 @@ function calculateWrenchAnalytics(records, thresholdMax) {
     const windowStart = Math.max(0, idx - 4);
     const windowSlice = pulseValues.slice(windowStart, idx + 1);
     const movingAvg = Number((windowSlice.reduce((a, b) => a + b, 0) / windowSlice.length).toFixed(1));
-    const isBreach = rec.pulse_count > thresholdMax;
+    const isBreach = rec.pulse_count > thresholdMax || rec.pulse_count < thresholdMin;
 
     return {
       index: idx + 1,
@@ -58,6 +60,7 @@ function calculateWrenchAnalytics(records, thresholdMax) {
       pulse_count: rec.pulse_count,
       moving_average: movingAvg,
       threshold: thresholdMax,
+      lower_threshold: thresholdMin,
       torque: rec.torque,
       angle: rec.angle,
       tightening_time: rec.tightening_time,
@@ -92,7 +95,7 @@ function calculateWrenchAnalytics(records, thresholdMax) {
   const breachCount = thresholdBreaches.length;
 
   let status = 'NORMAL';
-  if (breachCount > 0 || lastPulse > thresholdMax) {
+  if (breachCount > 0 || lastPulse > thresholdMax || lastPulse < thresholdMin) {
     status = 'CRITICAL';
   } else if (lastPulse >= thresholdMax - 2) {
     status = 'WARNING';
@@ -111,6 +114,7 @@ function calculateWrenchAnalytics(records, thresholdMax) {
     okPercentage,
     ngPercentage,
     thresholdMax,
+    thresholdMin,
     warningThreshold: Math.max(1, thresholdMax - 3),
     chartData,
     dailyAverages,

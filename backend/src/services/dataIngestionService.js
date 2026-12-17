@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const { query, localFallbackCycles, getPostgresStatus } = require('../config/postgresDB');
 const { getSystemDateKeys, extractDateIso } = require('../utils/dateUtils');
+const { getLatestToolChangeMap } = require('./configService');
 
 /**
  * Generate a unique deterministic composite key for deduplication
@@ -53,22 +54,28 @@ function mapCycleRowToOperation(row, wrenchAsset) {
 
 /**
  * Fetch real accumulated pulse totals per wrench from PostgreSQL or local store.
- * Returns Map<wrench_id, number>. Defaults to empty map (0 per tool) with no fake numbers.
+ * Counts cycles after the latest recorded tool change (if any) so tool replacements reset the live counter cleanly.
  */
 async function getRealAccumulatedPulsesMap() {
   const totals = new Map();
+  const latestChanges = getLatestToolChangeMap();
   const pgStatus = getPostgresStatus();
 
   if (pgStatus.connected && pgStatus.tablesReady) {
     try {
       const sqlRes = await query(`
-        SELECT wrench_id, COALESCE(SUM(pulse_count), 0)::bigint AS total_pulses
-        FROM wrench_tightening_cycles
-        GROUP BY wrench_id;
+        SELECT wrench_id, tightening_time, pulse_count
+        FROM wrench_tightening_cycles;
       `);
       if (sqlRes && sqlRes.rows) {
         for (const r of sqlRes.rows) {
-          totals.set(r.wrench_id, Number(r.total_pulses || 0));
+          const tc = latestChanges.get(r.wrench_id);
+          if (tc) {
+            const rowMs = new Date(String(r.tightening_time).replace(' ', 'T')).getTime();
+            const tcMs = tc.epochMs || new Date(tc.change_timestamp).getTime();
+            if (!Number.isNaN(rowMs) && !Number.isNaN(tcMs) && rowMs <= tcMs) continue;
+          }
+          totals.set(r.wrench_id, (totals.get(r.wrench_id) || 0) + Number(r.pulse_count || 0));
         }
         return totals;
       }
@@ -78,6 +85,12 @@ async function getRealAccumulatedPulsesMap() {
   }
 
   for (const c of localFallbackCycles) {
+    const tc = latestChanges.get(c.wrench_id);
+    if (tc) {
+      const rowMs = new Date(String(c.tightening_time).replace(' ', 'T')).getTime();
+      const tcMs = tc.epochMs || new Date(tc.change_timestamp).getTime();
+      if (!Number.isNaN(rowMs) && !Number.isNaN(tcMs) && rowMs <= tcMs) continue;
+    }
     totals.set(c.wrench_id, (totals.get(c.wrench_id) || 0) + Number(c.pulse_count || 0));
   }
   return totals;

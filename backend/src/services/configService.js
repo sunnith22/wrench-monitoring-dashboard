@@ -1,8 +1,10 @@
 const fs = require('fs');
 const path = require('path');
 const { ALL_WRENCH_ASSETS } = require('../data/wrenchCatalog');
+const { getSystemDateKeys, extractDateIso } = require('../utils/dateUtils');
 
 const CONFIG_FILE_PATH = path.join(__dirname, '../data/runtimeConfig.json');
+const DEFAULT_LOWER_PULSE_LIMIT = 4;
 
 // Default initial schedule based on TNGA production line breaks
 const DEFAULT_SCHEDULE = [
@@ -20,6 +22,7 @@ const DEFAULT_EMAIL_CONFIG = {
     .map(s => s.trim().toLowerCase())
     .filter(Boolean),
   cooldownMinutes: parseInt(process.env.ALERT_COOLDOWN_MINUTES || '10', 10),
+  consecutiveBreachCount: Math.max(1, parseInt(process.env.ALERT_CONSECUTIVE_CYCLES || '5', 10)),
   sendOnWarning: true,
   sendOnCritical: true
 };
@@ -43,13 +46,15 @@ function loadConfig() {
     inMemoryConfig = {
       schedule: DEFAULT_SCHEDULE,
       thresholds: {},
-      emailConfig: DEFAULT_EMAIL_CONFIG,
+      emailConfig: { ...DEFAULT_EMAIL_CONFIG },
+      toolChanges: [],
       auditLogs: []
     };
 
-    // Populate default thresholds for all 73 tools from catalog
+    // Populate default thresholds for mapped tools from catalog
     for (const tool of ALL_WRENCH_ASSETS) {
       const defLimit = tool.default_pulse_threshold || 25;
+      const defLower = Math.min(DEFAULT_LOWER_PULSE_LIMIT, Math.max(0, defLimit - 1));
       inMemoryConfig.thresholds[tool.wrench_id] = {
         wrench_id: tool.wrench_id,
         tool_name: tool.tool_name,
@@ -59,6 +64,7 @@ function loadConfig() {
         line_code: tool.line_code,
         assembly_name: tool.assembly_name,
         pulse_limit: defLimit,
+        pulse_lower_limit: defLower,
         warning_limit: Math.max(1, defLimit - 3),
         target_torque: tool.approved_torque_target || 22.0,
         email_trigger_enabled: true,
@@ -71,7 +77,23 @@ function loadConfig() {
   } else {
     // Sync thresholds strictly with active mapped tools while preserving custom pulse/email settings
     let updated = false;
-    if (!inMemoryConfig.thresholds) inMemoryConfig.thresholds = {};
+    if (!inMemoryConfig.thresholds) {
+      inMemoryConfig.thresholds = {};
+      updated = true;
+    }
+    if (!inMemoryConfig.emailConfig) {
+      inMemoryConfig.emailConfig = { ...DEFAULT_EMAIL_CONFIG };
+      updated = true;
+    }
+    if (inMemoryConfig.emailConfig.consecutiveBreachCount === undefined) {
+      inMemoryConfig.emailConfig.consecutiveBreachCount = DEFAULT_EMAIL_CONFIG.consecutiveBreachCount;
+      updated = true;
+    }
+    if (!Array.isArray(inMemoryConfig.toolChanges)) {
+      inMemoryConfig.toolChanges = [];
+      updated = true;
+    }
+
     const activeIds = new Set(ALL_WRENCH_ASSETS.map(t => t.wrench_id));
 
     for (const key of Object.keys(inMemoryConfig.thresholds)) {
@@ -83,8 +105,9 @@ function loadConfig() {
 
     for (const tool of ALL_WRENCH_ASSETS) {
       const existing = inMemoryConfig.thresholds[tool.wrench_id];
+      const defLimit = tool.default_pulse_threshold || 25;
+      const defLower = Math.min(DEFAULT_LOWER_PULSE_LIMIT, Math.max(0, defLimit - 1));
       if (!existing) {
-        const defLimit = tool.default_pulse_threshold || 25;
         inMemoryConfig.thresholds[tool.wrench_id] = {
           wrench_id: tool.wrench_id,
           tool_name: tool.tool_name,
@@ -94,6 +117,7 @@ function loadConfig() {
           line_code: tool.line_code,
           assembly_name: tool.assembly_name,
           pulse_limit: defLimit,
+          pulse_lower_limit: defLower,
           warning_limit: Math.max(1, defLimit - 3),
           target_torque: tool.approved_torque_target || 22.0,
           email_trigger_enabled: true,
@@ -102,6 +126,10 @@ function loadConfig() {
         };
         updated = true;
       } else {
+        if (existing.pulse_lower_limit === undefined || existing.pulse_lower_limit === null) {
+          existing.pulse_lower_limit = Math.min(DEFAULT_LOWER_PULSE_LIMIT, Math.max(0, (existing.pulse_limit || defLimit) - 1));
+          updated = true;
+        }
         // Keep metadata synced if catalog tool names/folders/stations updated
         if (
           existing.tool_name !== tool.tool_name ||
@@ -220,10 +248,26 @@ function getToolThreshold(wrenchId) {
   return tool ? (tool.default_pulse_threshold || 25) : 25;
 }
 
+function getToolLowerThreshold(wrenchId) {
+  const config = loadConfig();
+  const entry = config.thresholds?.[wrenchId];
+  if (entry && entry.pulse_lower_limit !== undefined && entry.pulse_lower_limit !== null) {
+    return Number(entry.pulse_lower_limit);
+  }
+  const upper = getToolThreshold(wrenchId);
+  return Math.min(DEFAULT_LOWER_PULSE_LIMIT, Math.max(0, upper - 1));
+}
+
 function getToolThresholdDetails(wrenchId) {
   const config = loadConfig();
   if (config.thresholds && config.thresholds[wrenchId]) {
-    return config.thresholds[wrenchId];
+    const entry = config.thresholds[wrenchId];
+    return {
+      ...entry,
+      pulse_lower_limit: entry.pulse_lower_limit !== undefined && entry.pulse_lower_limit !== null
+        ? Number(entry.pulse_lower_limit)
+        : Math.min(DEFAULT_LOWER_PULSE_LIMIT, Math.max(0, (entry.pulse_limit || 25) - 1))
+    };
   }
   const tool = ALL_WRENCH_ASSETS.find(w => w.wrench_id === wrenchId);
   const defLimit = tool ? (tool.default_pulse_threshold || 25) : 25;
@@ -234,6 +278,7 @@ function getToolThresholdDetails(wrenchId) {
     folder: tool ? tool.folder : '',
     brand: tool ? tool.brand : 'URYU',
     pulse_limit: defLimit,
+    pulse_lower_limit: Math.min(DEFAULT_LOWER_PULSE_LIMIT, Math.max(0, defLimit - 1)),
     warning_limit: Math.max(1, defLimit - 3),
     email_trigger_enabled: true
   };
@@ -241,22 +286,46 @@ function getToolThresholdDetails(wrenchId) {
 
 function getAllThresholds() {
   const config = loadConfig();
-  return ALL_WRENCH_ASSETS.map(tool => config.thresholds?.[tool.wrench_id] || getToolThresholdDetails(tool.wrench_id));
+  return ALL_WRENCH_ASSETS.map(tool => {
+    const entry = config.thresholds?.[tool.wrench_id];
+    if (!entry) return getToolThresholdDetails(tool.wrench_id);
+    return {
+      ...entry,
+      pulse_lower_limit: entry.pulse_lower_limit !== undefined && entry.pulse_lower_limit !== null
+        ? Number(entry.pulse_lower_limit)
+        : Math.min(DEFAULT_LOWER_PULSE_LIMIT, Math.max(0, (entry.pulse_limit || 25) - 1))
+    };
+  });
 }
 
-function updateToolThreshold(wrenchId, { pulse_limit, warning_limit, email_trigger_enabled, target_torque, torque_min, torque_max }, user = 'Admin') {
+function updateToolThreshold(wrenchId, { pulse_limit, pulse_lower_limit, warning_limit, email_trigger_enabled, target_torque, torque_min, torque_max }, user = 'Admin') {
   const config = loadConfig();
   if (!config.thresholds[wrenchId]) {
     config.thresholds[wrenchId] = getToolThresholdDetails(wrenchId);
   }
 
   const oldLimit = config.thresholds[wrenchId].pulse_limit;
+  const oldLowerLimit = config.thresholds[wrenchId].pulse_lower_limit ?? Math.min(DEFAULT_LOWER_PULSE_LIMIT, Math.max(0, oldLimit - 1));
   const newLimit = parseInt(pulse_limit, 10);
   if (isNaN(newLimit) || newLimit < 1) {
-    throw new Error('Pulse limit must be a positive integer greater than 0');
+    throw new Error('Upper pulse limit must be a positive integer greater than 0');
+  }
+
+  let newLowerLimit = oldLowerLimit;
+  if (pulse_lower_limit !== undefined && pulse_lower_limit !== null && pulse_lower_limit !== '') {
+    newLowerLimit = parseInt(pulse_lower_limit, 10);
+    if (isNaN(newLowerLimit) || newLowerLimit < 0) {
+      throw new Error('Lower pulse limit must be 0 or greater');
+    }
+    if (newLowerLimit >= newLimit) {
+      throw new Error('Lower pulse limit must be less than upper pulse limit');
+    }
+  } else if (newLowerLimit >= newLimit) {
+    newLowerLimit = Math.max(0, newLimit - 1);
   }
 
   config.thresholds[wrenchId].pulse_limit = newLimit;
+  config.thresholds[wrenchId].pulse_lower_limit = newLowerLimit;
   if (warning_limit !== undefined) {
     config.thresholds[wrenchId].warning_limit = parseInt(warning_limit, 10);
   } else {
@@ -281,13 +350,17 @@ function updateToolThreshold(wrenchId, { pulse_limit, warning_limit, email_trigg
   config.thresholds[wrenchId].updated_by = user;
 
   const toolName = config.thresholds[wrenchId].tool_name || wrenchId;
-  recordAudit('UPDATE_THRESHOLD', `Changed parameters for ${toolName} (${wrenchId}): pulse limit ${oldLimit} -> ${newLimit}${target_torque ? `, target torque -> ${target_torque} N·m` : ''}`, user);
+  recordAudit(
+    'UPDATE_THRESHOLD',
+    `Changed limits for ${toolName} (${wrenchId}): upper ${oldLimit} -> ${newLimit}, lower ${oldLowerLimit} -> ${newLowerLimit}${target_torque ? `, target torque -> ${target_torque} N·m` : ''}`,
+    user
+  );
   saveConfigToDisk();
 
   return config.thresholds[wrenchId];
 }
 
-function bulkUpdateThresholds(wrenchIds, { delta, pulse_limit, email_trigger_enabled }, user = 'Admin') {
+function bulkUpdateThresholds(wrenchIds, { delta, lower_delta, pulse_limit, pulse_lower_limit, email_trigger_enabled }, user = 'Admin') {
   const config = loadConfig();
   const updated = [];
 
@@ -301,6 +374,21 @@ function bulkUpdateThresholds(wrenchIds, { delta, pulse_limit, email_trigger_ena
     } else if (delta !== undefined) {
       item.pulse_limit = Math.max(5, item.pulse_limit + parseInt(delta, 10));
     }
+
+    const curLower = item.pulse_lower_limit !== undefined && item.pulse_lower_limit !== null
+      ? Number(item.pulse_lower_limit)
+      : Math.min(DEFAULT_LOWER_PULSE_LIMIT, Math.max(0, item.pulse_limit - 1));
+
+    if (pulse_lower_limit !== undefined && pulse_lower_limit !== null) {
+      item.pulse_lower_limit = Math.max(0, Math.min(item.pulse_limit - 1, parseInt(pulse_lower_limit, 10)));
+    } else if (lower_delta !== undefined) {
+      item.pulse_lower_limit = Math.max(0, Math.min(item.pulse_limit - 1, curLower + parseInt(lower_delta, 10)));
+    } else if (curLower >= item.pulse_limit) {
+      item.pulse_lower_limit = Math.max(0, item.pulse_limit - 1);
+    } else {
+      item.pulse_lower_limit = curLower;
+    }
+
     item.warning_limit = Math.max(1, item.pulse_limit - 3);
     if (email_trigger_enabled !== undefined) {
       item.email_trigger_enabled = Boolean(email_trigger_enabled);
@@ -316,12 +404,22 @@ function bulkUpdateThresholds(wrenchIds, { delta, pulse_limit, email_trigger_ena
 }
 
 // ---------------- EMAIL CONFIG ----------------
+function getConsecutiveBreachCount() {
+  const config = loadConfig();
+  const cfg = config.emailConfig || DEFAULT_EMAIL_CONFIG;
+  return Math.max(
+    1,
+    parseInt(cfg.consecutiveBreachCount ?? process.env.ALERT_CONSECUTIVE_CYCLES ?? '5', 10) || 5
+  );
+}
+
 function getEmailConfig() {
   const config = loadConfig();
   const cfg = config.emailConfig || DEFAULT_EMAIL_CONFIG;
   // Always inject sensitive SMTP settings dynamically from .env so passwords are never stored in JSON
   return {
     ...cfg,
+    consecutiveBreachCount: getConsecutiveBreachCount(),
     smtp: {
       host: process.env.SMTP_HOST || 'smtp.gmail.com',
       port: parseInt(process.env.SMTP_PORT || '587', 10),
@@ -343,6 +441,13 @@ function updateEmailConfig(updateData, user = 'Admin') {
   if (updateData.cooldownMinutes !== undefined) {
     config.emailConfig.cooldownMinutes = Math.max(1, parseInt(updateData.cooldownMinutes, 10));
   }
+  if (updateData.consecutiveBreachCount !== undefined && updateData.consecutiveBreachCount !== '') {
+    const freq = parseInt(updateData.consecutiveBreachCount, 10);
+    if (isNaN(freq) || freq < 1 || freq > 100) {
+      throw new Error('Continuous breach trigger frequency must be between 1 and 100 cycles');
+    }
+    config.emailConfig.consecutiveBreachCount = freq;
+  }
   if (updateData.sendOnWarning !== undefined) config.emailConfig.sendOnWarning = Boolean(updateData.sendOnWarning);
   if (updateData.sendOnCritical !== undefined) config.emailConfig.sendOnCritical = Boolean(updateData.sendOnCritical);
 
@@ -355,9 +460,85 @@ function updateEmailConfig(updateData, user = 'Admin') {
     };
   }
 
-  recordAudit('UPDATE_EMAIL_CONFIG', `Updated email alert settings (${config.emailConfig.recipients.length} recipients, cooldown: ${config.emailConfig.cooldownMinutes}m)`, user);
+  recordAudit(
+    'UPDATE_EMAIL_CONFIG',
+    `Updated email alert settings (${config.emailConfig.recipients.length} recipients, cooldown: ${config.emailConfig.cooldownMinutes}m, continuous breach frequency: ${getConsecutiveBreachCount()} cycles)`,
+    user
+  );
   saveConfigToDisk();
   return getEmailConfig();
+}
+
+// ---------------- TOOL CHANGE PERSISTENCE ----------------
+function formatLocalDateTime(dateInput) {
+  const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
+  if (Number.isNaN(d.getTime())) return `${getSystemDateKeys().iso} 00:00:00`;
+  const datePart = getSystemDateKeys(d).iso;
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mi = String(d.getMinutes()).padStart(2, '0');
+  const ss = String(d.getSeconds()).padStart(2, '0');
+  return `${datePart} ${hh}:${mi}:${ss}`;
+}
+
+function getToolChanges({ wrench_id, change_type, date } = {}) {
+  const config = loadConfig();
+  let list = [...(config.toolChanges || [])];
+
+  if (wrench_id && wrench_id !== 'ALL') {
+    list = list.filter(tc => tc.wrench_id === wrench_id);
+  }
+  if (change_type && change_type !== 'ALL') {
+    list = list.filter(tc => tc.change_type === change_type);
+  }
+  if (date) {
+    list = list.filter(tc => {
+      const localDate = tc.local_timestamp ? extractDateIso(tc.local_timestamp) : extractDateIso(tc.change_timestamp);
+      return localDate === date;
+    });
+  }
+
+  return list.sort((a, b) => new Date(b.change_timestamp) - new Date(a.change_timestamp));
+}
+
+function addToolChange(record) {
+  const config = loadConfig();
+  if (!Array.isArray(config.toolChanges)) config.toolChanges = [];
+
+  const ts = record.change_timestamp ? new Date(record.change_timestamp) : new Date();
+  const validTs = Number.isNaN(ts.getTime()) ? new Date() : ts;
+  const localTs = formatLocalDateTime(validTs);
+
+  const nextIdNum = config.toolChanges.length + 1;
+  const saved = {
+    ...record,
+    change_id: record.change_id || `TC-${validTs.getFullYear()}-${String(nextIdNum).padStart(3, '0')}`,
+    change_timestamp: validTs.toISOString(),
+    local_timestamp: localTs,
+    local_date: localTs.slice(0, 10),
+    time: localTs.slice(11, 19)
+  };
+
+  config.toolChanges.unshift(saved);
+  recordAudit('TOOL_CHANGE_LOGGED', `Logged tool replacement ${saved.change_id} for ${saved.wrench_id} at ${localTs}`, saved.technician_name || 'Technician');
+  saveConfigToDisk();
+  return saved;
+}
+
+function getLatestToolChangeMap() {
+  const config = loadConfig();
+  const map = new Map();
+  for (const tc of (config.toolChanges || [])) {
+    const cur = map.get(tc.wrench_id);
+    const tcTime = new Date(tc.change_timestamp).getTime();
+    if (!cur || tcTime > cur.epochMs) {
+      map.set(tc.wrench_id, {
+        ...tc,
+        epochMs: tcTime,
+        local_timestamp: tc.local_timestamp || formatLocalDateTime(tc.change_timestamp)
+      });
+    }
+  }
+  return map;
 }
 
 function getAuditLogs() {
@@ -373,12 +554,17 @@ module.exports = {
   updateScheduleWindow,
   deleteScheduleWindow,
   getToolThreshold,
+  getToolLowerThreshold,
   getToolThresholdDetails,
   getAllThresholds,
   updateToolThreshold,
   bulkUpdateThresholds,
+  getConsecutiveBreachCount,
   getEmailConfig,
   updateEmailConfig,
+  getToolChanges,
+  addToolChange,
+  getLatestToolChangeMap,
   getAuditLogs,
   recordAudit
 };
