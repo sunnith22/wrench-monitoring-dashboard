@@ -993,6 +993,13 @@
   },
   "auditLogs": [
     {
+      "id": "aud_1797474405747_fgmc",
+      "action": "MANUAL_SYNC_TRIGGERED",
+      "details": "Manual data extraction initiated via Admin Portal",
+      "user": "admin",
+      "timestamp": "2026-12-17T02:26:45.747Z"
+    },
+    {
       "id": "aud_1797388954960_xb42",
       "action": "MANUAL_SYNC_TRIGGERED",
       "details": "Manual data extraction initiated via Admin Portal",

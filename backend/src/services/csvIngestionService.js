@@ -512,9 +512,10 @@ async function parseSummaryCsvFileSafely(filePath, targetDateIso = getSystemDate
         headerIndexMap[h.toLowerCase()] = idx;
       });
 
-      headerLine = currentLine;
-      continue;
-    }
+  // console.log('Detected CSV Headers:', headers);
+
+  continue;
+}
 
     const dataStartLine = headerLine > 0 ? headerLine : 4;
     if (currentLine > dataStartLine && (ignoreTracker || currentLine > lastLineRead)) {
