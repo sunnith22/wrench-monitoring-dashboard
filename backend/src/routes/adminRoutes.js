@@ -275,7 +275,7 @@ router.post('/schedule/trigger-now', requireAdminAuth, (req, res) => {
     const label = `Admin Manual Trigger (${req.adminUser})`;
     configService.recordAudit('MANUAL_SYNC_TRIGGERED', 'Manual data extraction initiated via Admin Portal', req.adminUser);
 
-    runSyncPass(label).catch((err) => {
+    runSyncPass(label, { todayOnly: true }).catch((err) => {
       console.error('❌ [Manual Trigger Background Error]:', err.message);
     });
 

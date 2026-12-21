@@ -10,13 +10,18 @@ const { getSystemDateKeys } = require('../utils/dateUtils');
 const SYNC_INTERVAL_MINUTES = parseInt(process.env.SYNC_INTERVAL_MINUTES || '5', 10);
 const SYNC_INTERVAL_MS = SYNC_INTERVAL_MINUTES * 60 * 1000;
 
+const SYNC_LOCK_TIMEOUT_MS = parseInt(process.env.SYNC_LOCK_TIMEOUT_MS || '180000', 10);
+
 let isSyncRunning = false;
+let syncStartedAtMs = 0;
 let lastSyncResult = {
   timestamp: null,
   windowName: 'None',
   totalFetched: 0,
+  totalInserted: 0,
   alertsTriggered: 0,
-  status: 'IDLE'
+  status: 'IDLE',
+  error: null
 };
 
 const completedWindowsToday = new Set();
@@ -37,17 +42,32 @@ const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 /**
  * Executes a sync pass across production tools, writing into PostgreSQL and triggering alerts
  */
-async function runSyncPass(windowLabel = 'Manual Trigger') {
+async function runSyncPass(windowLabel = 'Manual Trigger', options = {}) {
+  const { todayOnly = false } = options;
+
+  // Recover automatically if a previous sync got stuck longer than SYNC_LOCK_TIMEOUT_MS
+  if (isSyncRunning && syncStartedAtMs > 0 && (Date.now() - syncStartedAtMs) > SYNC_LOCK_TIMEOUT_MS) {
+    console.warn(`⚠️ [ShiftSync] Previous sync exceeded ${Math.round(SYNC_LOCK_TIMEOUT_MS / 1000)}s — releasing stale lock.`);
+    isSyncRunning = false;
+  }
+
   if (isSyncRunning) {
     return { success: false, message: 'A sync pass is already currently running' };
   }
 
   isSyncRunning = true;
+  syncStartedAtMs = Date.now();
   const syncStartTime = new Date();
   const syncBatchId = `SYNC_${Date.now()}`;
-  lastSyncResult.status = 'RUNNING';
-  lastSyncResult.windowName = windowLabel;
-  lastSyncResult.timestamp = syncStartTime.toISOString();
+  lastSyncResult = {
+    timestamp: syncStartTime.toISOString(),
+    windowName: windowLabel,
+    totalFetched: 0,
+    totalInserted: 0,
+    alertsTriggered: 0,
+    status: 'RUNNING',
+    error: null
+  };
 
   console.log(`\n🚀 [ShiftSync / SQL Ingestion] Starting data extraction: "${windowLabel}" [${syncBatchId}] at ${syncStartTime.toLocaleTimeString()}...`);
 
@@ -65,14 +85,23 @@ async function runSyncPass(windowLabel = 'Manual Trigger') {
   let totalFetched = 0;
   let totalInserted = 0;
   let alertsTriggered = 0;
+  let timeoutHandle = null;
 
   try {
-    // 1. Run the stealth CSV / Mount Ingestion Job (reading /mnt/torque_wrench & /mnt/yokota or server APIs)
-    const pullResult = await runCsvPullJob();
+    const pullPromise = runCsvPullJob({ todayOnly });
+    const timeoutPromise = new Promise((_, reject) => {
+      timeoutHandle = setTimeout(() => {
+        reject(new Error(`Sync timed out after ${Math.round(SYNC_LOCK_TIMEOUT_MS / 1000)}s`));
+      }, SYNC_LOCK_TIMEOUT_MS);
+    });
+
+    const pullResult = await Promise.race([pullPromise, timeoutPromise]);
+    clearTimeout(timeoutHandle);
     totalFetched = pullResult.filesProcessed || 0;
     totalInserted = pullResult.rowsIngested || 0;
     alertsTriggered = pullResult.alertsTriggered || 0;
 
+    const mountMissing = pullResult.uryuSource === 'NOT_MOUNTED' && pullResult.yokotaSource === 'NOT_MOUNTED';
     const syncEndTime = new Date();
     lastSyncResult = {
       timestamp: syncEndTime.toISOString(),
@@ -80,7 +109,8 @@ async function runSyncPass(windowLabel = 'Manual Trigger') {
       totalFetched,
       totalInserted,
       alertsTriggered,
-      status: 'SUCCESS'
+      status: 'SUCCESS',
+      error: mountMissing ? 'No shop-floor mounts accessible (/mnt/torque_wrench or /mnt/yokota).' : null
     };
 
     // Update PostgreSQL shift_sync_logs
@@ -98,7 +128,13 @@ async function runSyncPass(windowLabel = 'Manual Trigger') {
     console.log(`✅ [ShiftSync / SQL Ingestion] Finished "${windowLabel}": ${totalFetched} files checked, ${totalInserted} saved to PostgreSQL.`);
     return { success: true, ...lastSyncResult };
   } catch (err) {
-    lastSyncResult.status = 'ERROR';
+    if (timeoutHandle) clearTimeout(timeoutHandle);
+    lastSyncResult = {
+      ...lastSyncResult,
+      timestamp: new Date().toISOString(),
+      status: 'ERROR',
+      error: err.message
+    };
     console.error(`❌ [ShiftSync Error] Failed during ${windowLabel}:`, err.message);
 
     try {
@@ -110,7 +146,9 @@ async function runSyncPass(windowLabel = 'Manual Trigger') {
 
     return { success: false, error: err.message };
   } finally {
+    if (timeoutHandle) clearTimeout(timeoutHandle);
     isSyncRunning = false;
+    syncStartedAtMs = 0;
   }
 }
 
@@ -177,6 +215,8 @@ function startDynamicSyncScheduler() {
 function getSyncStatus() {
   return {
     isRunning: isSyncRunning,
+    syncStartedAt: syncStartedAtMs > 0 ? new Date(syncStartedAtMs).toISOString() : null,
+    elapsedSeconds: isSyncRunning && syncStartedAtMs > 0 ? Math.round((Date.now() - syncStartedAtMs) / 1000) : 0,
     lastSync: lastSyncResult,
     csvIngestion: getCsvIngestionStatus(),
     completedWindowsCountToday: completedWindowsToday.size,

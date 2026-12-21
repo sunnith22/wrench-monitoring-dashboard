@@ -166,7 +166,9 @@ function compareByTimeDesc(a, b) {
 
 const CYCLE_SELECT_COLS = `
   wrench_id, tool_name, station, folder, engine_no,
-  tightening_time, reception_time, torque_val, torque_status,
+  TO_CHAR(tightening_time, 'YYYY-MM-DD HH24:MI:SS') AS tightening_time,
+  TO_CHAR(reception_time, 'YYYY-MM-DD HH24:MI:SS') AS reception_time,
+  torque_val, torque_status,
   angle_val, pulse_count, pulse_status, cycle_counter
 `;
 

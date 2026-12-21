@@ -1324,7 +1324,8 @@ async function scanAndIngestMountRoot(mountRoot, dateKeys, sourceBrand = null, o
  * - Syncs today's telemetry incrementally (with consecutive-breach alert checks).
  * - Backfills un-synced historical date folders from the last 3 months cleanly without false alerts.
  */
-async function runCsvPullJob() {
+async function runCsvPullJob(options = {}) {
+  const { todayOnly = false } = options;
   const startTime = new Date();
   const dateKeys = getDateKeys(startTime);
   const cutoffIso = getRetentionCutoffKeys(undefined, startTime).iso;
@@ -1425,27 +1426,31 @@ async function runCsvPullJob() {
     await syncDateOnMounts(dateKeys, false);
 
     // Pass B: One-time backfill per missing historical date folder within the last 3 months
-    const historicalMap = new Map();
-    if (activeUryu) {
-      for (const dk of await discoverMountDateKeys(activeUryu, cutoffIso, dateKeys.iso)) {
-        if (dk.iso < dateKeys.iso && !syncedHistoricalDates.has(dk.iso)) historicalMap.set(dk.iso, dk);
+    // Skipped on manual "Trigger Sync Now" (`todayOnly: true`) so live sync returns quickly.
+    if (!todayOnly) {
+      const historicalMap = new Map();
+      if (activeUryu) {
+        for (const dk of await discoverMountDateKeys(activeUryu, cutoffIso, dateKeys.iso)) {
+          if (dk.iso < dateKeys.iso && !syncedHistoricalDates.has(dk.iso)) historicalMap.set(dk.iso, dk);
+        }
       }
-    }
-    if (activeYokota) {
-      for (const dk of await discoverMountDateKeys(activeYokota, cutoffIso, dateKeys.iso)) {
-        if (dk.iso < dateKeys.iso && !syncedHistoricalDates.has(dk.iso)) historicalMap.set(dk.iso, dk);
+      if (activeYokota) {
+        for (const dk of await discoverMountDateKeys(activeYokota, cutoffIso, dateKeys.iso)) {
+          if (dk.iso < dateKeys.iso && !syncedHistoricalDates.has(dk.iso)) historicalMap.set(dk.iso, dk);
+        }
       }
-    }
 
-    const pendingHistoricalDates = Array.from(historicalMap.values()).sort((a, b) => b.iso.localeCompare(a.iso));
-    if (pendingHistoricalDates.length > 0) {
-      console.log(`📚 [Historical Backfill] Syncing ${pendingHistoricalDates.length} un-cached prior date folder(s) within 3-month window (${cutoffIso}..${dateKeys.iso}).`);
-      for (const histDk of pendingHistoricalDates) {
-        await syncDateOnMounts(histDk, true);
-        syncedHistoricalDates.add(histDk.iso);
+      const pendingHistoricalDates = Array.from(historicalMap.values()).sort((a, b) => b.iso.localeCompare(a.iso));
+      if (pendingHistoricalDates.length > 0) {
+        console.log(`📚 [Historical Backfill] Syncing ${pendingHistoricalDates.length} un-cached prior date folder(s) within 3-month window (${cutoffIso}..${dateKeys.iso}).`);
+        for (const histDk of pendingHistoricalDates) {
+          await syncDateOnMounts(histDk, true);
+          syncedHistoricalDates.add(histDk.iso);
+        }
       }
     }
   } else {
+    lastSyncStats.error = `Mounts inaccessible: ${URYU_MOUNT_PATH} and ${YOKOTA_MOUNT_PATH} not found`;
     console.warn(`⚠️ [Mounts Inaccessible]: Neither ${URYU_MOUNT_PATH} nor ${YOKOTA_MOUNT_PATH} found.`);
     console.warn(`   Verify mount status using: ls -la /mnt/torque_wrench /mnt/yokota`);
   }

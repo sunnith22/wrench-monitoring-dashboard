@@ -29,30 +29,40 @@ router.get('/', async (req, res) => {
   const isPgLive = pgStatus.connected && pgStatus.tablesReady;
 
   let todayRows = [];
+  let latestDbTimestamp = null;
   let dataFeedHealth = isPgLive ? 'PostgreSQL Live' : 'Local Store Ready';
 
   if (isPgLive) {
     try {
-      const sqlRes = await query(
-        `SELECT
-           wrench_id,
-           station,
-           folder,
-           tightening_time,
-           cycle_counter,
-           pulse_count,
-           torque_status,
-           pulse_status
-         FROM wrench_tightening_cycles
-         WHERE tightening_time >= $1::timestamptz
-           AND tightening_time < $2::timestamptz
-         ORDER BY tightening_time ASC, cycle_counter ASC;`,
-        [`${todayIso} 00:00:00`, `${tomorrowIso} 00:00:00`]
-      );
+      const [sqlRes, latestRes] = await Promise.all([
+        query(
+          `SELECT
+             wrench_id,
+             station,
+             folder,
+             TO_CHAR(tightening_time, 'YYYY-MM-DD HH24:MI:SS') AS tightening_time,
+             cycle_counter,
+             pulse_count,
+             torque_status,
+             pulse_status
+           FROM wrench_tightening_cycles
+           WHERE tightening_time >= $1::timestamptz
+             AND tightening_time < $2::timestamptz
+           ORDER BY tightening_time ASC, cycle_counter ASC;`,
+          [`${todayIso} 00:00:00`, `${tomorrowIso} 00:00:00`]
+        ),
+        query(
+          `SELECT TO_CHAR(MAX(tightening_time), 'YYYY-MM-DD HH24:MI:SS') AS latest_ts
+           FROM wrench_tightening_cycles;`
+        )
+      ]);
       if (sqlRes && !sqlRes._fromFallback && sqlRes.rows) {
         todayRows = sqlRes.rows;
       } else {
         dataFeedHealth = 'Local Store Fallback';
+      }
+      if (latestRes && !latestRes._fromFallback && latestRes.rows?.[0]?.latest_ts) {
+        latestDbTimestamp = latestRes.rows[0].latest_ts;
       }
     } catch (err) {
       dataFeedHealth = 'Local Store Fallback';
@@ -66,6 +76,12 @@ router.get('/', async (req, res) => {
         const cmp = String(a.tightening_time || '').localeCompare(String(b.tightening_time || ''));
         return cmp !== 0 ? cmp : (Number(a.cycle_counter || 0) - Number(b.cycle_counter || 0));
       });
+    for (const r of localFallbackCycles) {
+      const ts = formatLocalTimestamp(r.tightening_time);
+      if (ts && (!latestDbTimestamp || ts > latestDbTimestamp)) {
+        latestDbTimestamp = ts;
+      }
+    }
   }
 
   const totalOperations = todayRows.length;
@@ -194,9 +210,11 @@ router.get('/', async (req, res) => {
 
   res.json({
     success: true,
-    date: todayIso,
-    timestamp: new Date().toISOString(),
-    last_data_update: new Date().toLocaleTimeString(),
+    date: latestDbTimestamp ? latestDbTimestamp.slice(0, 10) : todayIso,
+    system_date: todayIso,
+    latest_data_timestamp: latestDbTimestamp,
+    timestamp: latestDbTimestamp || null,
+    last_data_update: latestDbTimestamp || 'No Data Yet',
     data_feed_health: totalOperations > 0 ? dataFeedHealth : 'Awaiting Live Sync',
     database_status: pgStatus,
 

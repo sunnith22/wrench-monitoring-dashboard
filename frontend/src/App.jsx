@@ -23,7 +23,7 @@ export default function App() {
     TngaApi.getOverview()
       .then(res => {
         setOverview(res);
-        setLastUpdated(res.last_data_update || new Date().toLocaleTimeString());
+        setLastUpdated(res.latest_data_timestamp || res.last_data_update || 'No Data Yet');
       })
       .catch(console.error)
       .finally(() => setLoading(false));

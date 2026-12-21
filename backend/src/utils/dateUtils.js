@@ -27,7 +27,11 @@ function normalizeCsvTimestamp(rawVal, fallbackDateIso = getSystemDateKeys().iso
 
   m = s.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})[T\s](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?/);
   if (m) {
-    const [, d, mo, y, h, mi, sec = '0'] = m;
+    const [, p1, p2, y, h, mi, sec = '0'] = m;
+    const n1 = Number(p1);
+    const n2 = Number(p2);
+    // Support DD/MM/YYYY (default) and MM/DD/YYYY when second component > 12
+    const [d, mo] = (n2 > 12 && n1 <= 12) ? [p2, p1] : [p1, p2];
     return `${y}-${mo.padStart(2, '0')}-${d.padStart(2, '0')} ${h.padStart(2, '0')}:${mi.padStart(2, '0')}:${sec.padStart(2, '0')}`;
   }
 

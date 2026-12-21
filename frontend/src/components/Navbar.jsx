@@ -103,21 +103,26 @@ export default function Navbar({
 
         {/* Actions & Health Pills */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          {/* Data Freshness Indicator */}
+          {/* Data Freshness Indicator (from PostgreSQL MAX(tightening_time)) */}
           <div style={{
             display: 'flex',
             alignItems: 'center',
             gap: '6px',
             padding: '5px 12px',
             borderRadius: '8px',
-            background: 'var(--accent-green-light)',
-            border: '1px solid var(--accent-green-border)',
+            background: lastUpdated && lastUpdated !== 'No Data Yet' ? 'var(--accent-green-light)' : 'var(--bg-subtle)',
+            border: `1px solid ${lastUpdated && lastUpdated !== 'No Data Yet' ? 'var(--accent-green-border)' : 'var(--border-color)'}`,
             fontSize: '12px',
             fontWeight: 600,
-            color: 'var(--accent-green-text)'
+            color: lastUpdated && lastUpdated !== 'No Data Yet' ? 'var(--accent-green-text)' : 'var(--text-secondary)'
           }}>
-            <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#10b981' }} />
-            <span>Feed: Active ({lastUpdated || 'Live'})</span>
+            <span style={{
+              width: '8px',
+              height: '8px',
+              borderRadius: '50%',
+              background: lastUpdated && lastUpdated !== 'No Data Yet' ? '#10b981' : '#94a3b8'
+            }} />
+            <span>DB Latest: {lastUpdated || 'No Data Yet'}</span>
           </div>
 
           {/* Quick Refresh Button */}
