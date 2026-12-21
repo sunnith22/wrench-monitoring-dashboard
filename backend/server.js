@@ -18,7 +18,7 @@ const { startDynamicSyncScheduler } = require('./src/services/shiftSyncWorker');
 const { pruneExpiredTelemetry } = require('./src/services/dataRetentionService');
 
 const app = express();
-const PORT = process.env.PORT || 8143;
+const PORT = process.env.PORT || 8148;
 
 app.use(cors());
 app.use(express.json());
