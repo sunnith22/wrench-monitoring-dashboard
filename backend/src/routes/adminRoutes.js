@@ -259,14 +259,43 @@ router.delete('/schedule/:id', requireAdminAuth, (req, res) => {
   }
 });
 
-// Force Instant Trigger
-router.post('/schedule/trigger-now', requireAdminAuth, async (req, res) => {
+// Force Instant Trigger (non-blocking so Axios/browser never hits HTTP timeout during long SMB syncs)
+router.post('/schedule/trigger-now', requireAdminAuth, (req, res) => {
   try {
+    const currentStatus = getSyncStatus();
+    if (currentStatus?.isRunning) {
+      return res.status(409).json({
+        success: false,
+        alreadyRunning: true,
+        message: 'A sync pass is already currently running. Please wait for it to finish.',
+        syncStatus: currentStatus
+      });
+    }
+
+    const label = `Admin Manual Trigger (${req.adminUser})`;
     configService.recordAudit('MANUAL_SYNC_TRIGGERED', 'Manual data extraction initiated via Admin Portal', req.adminUser);
-    const result = await runSyncPass(`Admin Manual Trigger (${req.adminUser})`);
-    res.json({ success: true, result });
+
+    runSyncPass(label).catch((err) => {
+      console.error('❌ [Manual Trigger Background Error]:', err.message);
+    });
+
+    return res.status(202).json({
+      success: true,
+      started: true,
+      message: 'Sync started in the background. Live status will update automatically.',
+      syncStatus: {
+        ...currentStatus,
+        isRunning: true,
+        lastSync: {
+          ...(currentStatus?.lastSync || {}),
+          windowName: label,
+          status: 'RUNNING',
+          timestamp: new Date().toISOString()
+        }
+      }
+    });
   } catch (err) {
-    res.status(500).json({ success: false, error: err.message });
+    return res.status(500).json({ success: false, message: err.message });
   }
 });
 

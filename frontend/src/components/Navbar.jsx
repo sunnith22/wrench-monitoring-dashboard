@@ -51,16 +51,31 @@ export default function Navbar({
       }}>
         {/* Brand */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexShrink: 0, whiteSpace: 'nowrap' }}>
-          <img
-            src="/tiei-logo.png"
-            alt="TIEI Logo"
+          <button
+            type="button"
+            onClick={() => onSelectTab('home')}
+            title="Go to Home"
+            aria-label="Go to Home"
             style={{
-              height: '30px',
-              width: 'auto',
-              objectFit: 'contain',
-              display: 'block'
+              background: 'none',
+              border: 'none',
+              padding: 0,
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center'
             }}
-          />
+          >
+            <img
+              src="/tiei-logo.png"
+              alt="TIEI Logo"
+              style={{
+                height: '30px',
+                width: 'auto',
+                objectFit: 'contain',
+                display: 'block'
+              }}
+            />
+          </button>
           <div style={{ width: '1px', height: '22px', background: '#cbd5e1' }} />
           <h1 style={{ fontSize: '18px', fontWeight: '800', color: 'var(--text-primary)', letterSpacing: '-0.3px', margin: 0, whiteSpace: 'nowrap' }}>
             Pulse Monitoring Dashboard
