@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { query, localFallbackCycles, getPostgresStatus } = require('../config/postgresDB');
+const { query, localFallbackCycles, getPostgresStatus, getDataVersion } = require('../config/postgresDB');
 const {
   getSystemDateKeys,
   extractDateIso,
@@ -8,6 +8,9 @@ const {
 } = require('../utils/dateUtils');
 const { getLatestToolChangeMap } = require('./configService');
 const { getRetentionCutoffKeys } = require('./dataRetentionService');
+
+let accumulatedPulsesCache = { key: '', value: null };
+const availableDatesCache = { version: -1, map: new Map() };
 
 /**
  * Generate a unique deterministic composite key for deduplication
@@ -63,31 +66,60 @@ function toEpochMs(val) {
   return new Date(String(val).replace(' ', 'T')).getTime();
 }
 
+function buildToolChangeSignature(latestChanges) {
+  if (!latestChanges || latestChanges.size === 0) return 'none';
+  return Array.from(latestChanges.entries())
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([wid, tc]) => `${wid}=${tc.epochMs || tc.change_timestamp}`)
+    .join('|');
+}
+
 /**
- * Fetch real accumulated pulse totals per wrench from PostgreSQL or local store.
- * Counts cycles after the latest recorded tool change (if any) so tool replacements reset the live counter cleanly.
+ * Fetch real accumulated pulse totals per wrench using SQL GROUP BY aggregation
+ * (or local fallback store when offline). Counts cycles after the latest recorded tool change.
  */
 async function getRealAccumulatedPulsesMap() {
-  const totals = new Map();
   const latestChanges = getLatestToolChangeMap();
+  const dataVer = getDataVersion();
   const pgStatus = getPostgresStatus();
+  const isPgLive = pgStatus.connected && pgStatus.tablesReady;
+  const cacheKey = `${isPgLive ? 'pg' : `mem:${localFallbackCycles.length}`}:${dataVer}:${buildToolChangeSignature(latestChanges)}`;
 
-  if (pgStatus.connected && pgStatus.tablesReady) {
+  if (accumulatedPulsesCache.key === cacheKey && accumulatedPulsesCache.value) {
+    return accumulatedPulsesCache.value;
+  }
+
+  const totals = new Map();
+
+  if (isPgLive) {
     try {
-      const sqlRes = await query(`
-        SELECT wrench_id, tightening_time, pulse_count
-        FROM wrench_tightening_cycles;
-      `);
-      if (sqlRes && sqlRes.rows) {
-        for (const r of sqlRes.rows) {
-          const tc = latestChanges.get(r.wrench_id);
-          if (tc) {
-            const rowMs = toEpochMs(r.tightening_time);
-            const tcMs = tc.epochMs || toEpochMs(tc.change_timestamp);
-            if (!Number.isNaN(rowMs) && !Number.isNaN(tcMs) && rowMs <= tcMs) continue;
-          }
-          totals.set(r.wrench_id, (totals.get(r.wrench_id) || 0) + Number(r.pulse_count || 0));
+      const tcWrenchIds = [];
+      const tcCutoffs = [];
+      for (const [wid, tc] of latestChanges.entries()) {
+        const ts = tc.local_timestamp || formatLocalTimestamp(new Date(tc.epochMs || tc.change_timestamp));
+        if (wid && ts) {
+          tcWrenchIds.push(wid);
+          tcCutoffs.push(ts);
         }
+      }
+
+      const sqlRes = await query(
+        `WITH tc AS (
+           SELECT * FROM UNNEST($1::varchar[], $2::timestamptz[]) AS t(wrench_id, change_time)
+         )
+         SELECT c.wrench_id, COALESCE(SUM(c.pulse_count), 0)::bigint AS total_pulses
+         FROM wrench_tightening_cycles c
+         LEFT JOIN tc ON c.wrench_id = tc.wrench_id
+         WHERE tc.change_time IS NULL OR c.tightening_time > tc.change_time
+         GROUP BY c.wrench_id;`,
+        [tcWrenchIds, tcCutoffs]
+      );
+
+      if (sqlRes && !sqlRes._fromFallback && sqlRes.rows) {
+        for (const r of sqlRes.rows) {
+          totals.set(r.wrench_id, Number(r.total_pulses || 0));
+        }
+        accumulatedPulsesCache = { key: cacheKey, value: totals };
         return totals;
       }
     } catch (err) {
@@ -104,6 +136,8 @@ async function getRealAccumulatedPulsesMap() {
     }
     totals.set(c.wrench_id, (totals.get(c.wrench_id) || 0) + Number(c.pulse_count || 0));
   }
+
+  accumulatedPulsesCache = { key: cacheKey, value: totals };
   return totals;
 }
 
@@ -130,9 +164,15 @@ function compareByTimeDesc(a, b) {
   return compareByTimeAsc(b, a);
 }
 
+const CYCLE_SELECT_COLS = `
+  wrench_id, tool_name, station, folder, engine_no,
+  tightening_time, reception_time, torque_val, torque_status,
+  angle_val, pulse_count, pulse_status, cycle_counter
+`;
+
 /**
  * Fetch tightening data for a given wrench asset within the 3-month retention window.
- * Supports either `dateStr = 'ALL'` (whole retained history) or a specific `'YYYY-MM-DD'` date.
+ * Uses indexed `wrench_id` query first (avoiding OR scans), with station+folder fallback only if empty.
  */
 async function fetchWrenchOperations(wrenchAsset, dateStr = 'ALL') {
   const allDates = isAllDatesParam(dateStr);
@@ -140,28 +180,59 @@ async function fetchWrenchOperations(wrenchAsset, dateStr = 'ALL') {
   const targetDate = allDates ? null : String(dateStr).trim();
   const nextDate = targetDate ? addDaysIso(targetDate, 1) : null;
   const pgStatus = getPostgresStatus();
+  const isPgLive = pgStatus.connected && pgStatus.tablesReady;
 
-  if (pgStatus.connected && pgStatus.tablesReady) {
+  if (isPgLive) {
     try {
       const sqlRes = allDates
         ? await query(
-            `SELECT * FROM wrench_tightening_cycles
-             WHERE (wrench_id = $1 OR (station = $2 AND folder = $3))
-               AND tightening_time >= $4::timestamptz
+            `SELECT ${CYCLE_SELECT_COLS}
+             FROM wrench_tightening_cycles
+             WHERE wrench_id = $1
+               AND tightening_time >= $2::timestamptz
              ORDER BY tightening_time ASC, cycle_counter ASC`,
-            [wrenchAsset.wrench_id, wrenchAsset.station, wrenchAsset.folder, `${cutoffIso} 00:00:00`]
+            [wrenchAsset.wrench_id, `${cutoffIso} 00:00:00`]
           )
         : await query(
-            `SELECT * FROM wrench_tightening_cycles
-             WHERE (wrench_id = $1 OR (station = $2 AND folder = $3))
-               AND tightening_time >= $4::timestamptz
-               AND tightening_time < $5::timestamptz
+            `SELECT ${CYCLE_SELECT_COLS}
+             FROM wrench_tightening_cycles
+             WHERE wrench_id = $1
+               AND tightening_time >= $2::timestamptz
+               AND tightening_time < $3::timestamptz
              ORDER BY tightening_time ASC, cycle_counter ASC`,
-            [wrenchAsset.wrench_id, wrenchAsset.station, wrenchAsset.folder, `${targetDate} 00:00:00`, `${nextDate} 00:00:00`]
+            [wrenchAsset.wrench_id, `${targetDate} 00:00:00`, `${nextDate} 00:00:00`]
           );
 
-      if (sqlRes && sqlRes.rows && sqlRes.rows.length > 0) {
-        return sqlRes.rows.map(row => mapCycleRowToOperation(row, wrenchAsset));
+      if (sqlRes && !sqlRes._fromFallback && sqlRes.rows) {
+        if (sqlRes.rows.length > 0) {
+          return sqlRes.rows.map(row => mapCycleRowToOperation(row, wrenchAsset));
+        }
+
+        // Legacy fallback by (station, folder) only when wrench_id yielded 0 rows
+        const sfRes = allDates
+          ? await query(
+              `SELECT ${CYCLE_SELECT_COLS}
+               FROM wrench_tightening_cycles
+               WHERE station = $1 AND folder = $2
+                 AND tightening_time >= $3::timestamptz
+               ORDER BY tightening_time ASC, cycle_counter ASC`,
+              [wrenchAsset.station, wrenchAsset.folder, `${cutoffIso} 00:00:00`]
+            )
+          : await query(
+              `SELECT ${CYCLE_SELECT_COLS}
+               FROM wrench_tightening_cycles
+               WHERE station = $1 AND folder = $2
+                 AND tightening_time >= $3::timestamptz
+                 AND tightening_time < $4::timestamptz
+               ORDER BY tightening_time ASC, cycle_counter ASC`,
+              [wrenchAsset.station, wrenchAsset.folder, `${targetDate} 00:00:00`, `${nextDate} 00:00:00`]
+            );
+
+        if (sfRes && !sfRes._fromFallback && sfRes.rows && sfRes.rows.length > 0) {
+          return sfRes.rows.map(row => mapCycleRowToOperation(row, wrenchAsset));
+        }
+
+        return [];
       }
     } catch (sqlErr) {
       // Continue to local store fallback
@@ -189,22 +260,33 @@ async function fetchWrenchOperations(wrenchAsset, dateStr = 'ALL') {
 
 /**
  * Returns sorted (newest-first) distinct YYYY-MM-DD dates with stored cycles
- * within the 3-month retention window (scoped to one wrench or all wrenches).
+ * within the 3-month retention window (cached by telemetry version).
  */
 async function getAvailableStoredDates(wrenchAsset = null) {
-  const cutoffIso = getRetentionCutoffKeys().iso;
+  const dataVer = getDataVersion();
   const pgStatus = getPostgresStatus();
+  const isPgLive = pgStatus.connected && pgStatus.tablesReady;
+  const cacheKey = `${isPgLive ? 'pg' : `mem:${localFallbackCycles.length}`}:${wrenchAsset ? wrenchAsset.wrench_id : '__ALL__'}`;
 
-  if (pgStatus.connected && pgStatus.tablesReady) {
+  if (availableDatesCache.version !== dataVer) {
+    availableDatesCache.version = dataVer;
+    availableDatesCache.map.clear();
+  } else if (availableDatesCache.map.has(cacheKey)) {
+    return availableDatesCache.map.get(cacheKey);
+  }
+
+  const cutoffIso = getRetentionCutoffKeys().iso;
+
+  if (isPgLive) {
     try {
       const sqlRes = wrenchAsset
         ? await query(
             `SELECT DISTINCT TO_CHAR(tightening_time::timestamptz, 'YYYY-MM-DD') AS cycle_date
              FROM wrench_tightening_cycles
-             WHERE (wrench_id = $1 OR (station = $2 AND folder = $3))
-               AND tightening_time >= $4::timestamptz
+             WHERE wrench_id = $1
+               AND tightening_time >= $2::timestamptz
              ORDER BY cycle_date DESC;`,
-            [wrenchAsset.wrench_id, wrenchAsset.station, wrenchAsset.folder, `${cutoffIso} 00:00:00`]
+            [wrenchAsset.wrench_id, `${cutoffIso} 00:00:00`]
           )
         : await query(
             `SELECT DISTINCT TO_CHAR(tightening_time::timestamptz, 'YYYY-MM-DD') AS cycle_date
@@ -214,8 +296,10 @@ async function getAvailableStoredDates(wrenchAsset = null) {
             [`${cutoffIso} 00:00:00`]
           );
 
-      if (sqlRes && sqlRes.rows) {
-        return sqlRes.rows.map(r => r.cycle_date).filter(Boolean);
+      if (sqlRes && !sqlRes._fromFallback && sqlRes.rows) {
+        const dates = sqlRes.rows.map(r => r.cycle_date).filter(Boolean);
+        availableDatesCache.map.set(cacheKey, dates);
+        return dates;
       }
     } catch (err) {
       // Fall back to local store
@@ -235,14 +319,125 @@ async function getAvailableStoredDates(wrenchAsset = null) {
       dateSet.add(rowDate);
     }
   }
-  return Array.from(dateSet).sort((a, b) => b.localeCompare(a));
+  const dates = Array.from(dateSet).sort((a, b) => b.localeCompare(a));
+  availableDatesCache.map.set(cacheKey, dates);
+  return dates;
+}
+
+/**
+ * True paginated query for Raw Operation Records Explorer (uses SQL COUNT + LIMIT/OFFSET).
+ */
+async function fetchPaginatedOperations({
+  dateStr = 'ALL',
+  targetWrenches = [],
+  filterByWrenchList = false,
+  search = '',
+  page = 1,
+  limit = 25
+} = {}) {
+  const allDates = isAllDatesParam(dateStr);
+  const cutoffIso = getRetentionCutoffKeys().iso;
+  const targetDate = allDates ? null : String(dateStr).trim();
+  const nextDate = targetDate ? addDaysIso(targetDate, 1) : null;
+  const pageNum = Math.max(1, parseInt(page, 10) || 1);
+  const limitNum = Math.max(1, Math.min(200, parseInt(limit, 10) || 25));
+  const offset = (pageNum - 1) * limitNum;
+  const qRaw = String(search || '').trim();
+  const wrenchMap = new Map(targetWrenches.map(w => [w.wrench_id, w]));
+
+  if (filterByWrenchList && targetWrenches.length === 0) {
+    return { totalCount: 0, records: [] };
+  }
+
+  const pgStatus = getPostgresStatus();
+  const isPgLive = pgStatus.connected && pgStatus.tablesReady;
+
+  if (isPgLive) {
+    try {
+      const clauses = [];
+      const params = [];
+
+      if (allDates) {
+        params.push(`${cutoffIso} 00:00:00`);
+        clauses.push(`tightening_time >= $${params.length}::timestamptz`);
+      } else {
+        params.push(`${targetDate} 00:00:00`);
+        clauses.push(`tightening_time >= $${params.length}::timestamptz`);
+        params.push(`${nextDate} 00:00:00`);
+        clauses.push(`tightening_time < $${params.length}::timestamptz`);
+      }
+
+      if (filterByWrenchList) {
+        params.push(targetWrenches.map(w => w.wrench_id));
+        clauses.push(`wrench_id = ANY($${params.length}::varchar[])`);
+      }
+
+      if (qRaw) {
+        params.push(`%${qRaw}%`);
+        const pIdx = `$${params.length}`;
+        clauses.push(
+          `(wrench_id ILIKE ${pIdx} OR tool_name ILIKE ${pIdx} OR engine_no ILIKE ${pIdx} OR torque_status ILIKE ${pIdx} OR pulse_status ILIKE ${pIdx})`
+        );
+      }
+
+      const whereSql = clauses.join(' AND ');
+      const countRes = await query(
+        `SELECT COUNT(*)::int AS cnt FROM wrench_tightening_cycles WHERE ${whereSql};`,
+        params
+      );
+
+      if (countRes && !countRes._fromFallback && countRes.rows) {
+        const totalCount = Number(countRes.rows[0]?.cnt || 0);
+        if (totalCount === 0) {
+          return { totalCount: 0, records: [] };
+        }
+
+        const dataParams = [...params, limitNum, offset];
+        const dataRes = await query(
+          `SELECT ${CYCLE_SELECT_COLS}
+           FROM wrench_tightening_cycles
+           WHERE ${whereSql}
+           ORDER BY tightening_time DESC, cycle_counter DESC
+           LIMIT $${params.length + 1} OFFSET $${params.length + 2};`,
+          dataParams
+        );
+
+        if (dataRes && !dataRes._fromFallback && dataRes.rows) {
+          const records = dataRes.rows.map(row =>
+            mapCycleRowToOperation(row, wrenchMap.get(row.wrench_id) || defaultFallbackAsset(row))
+          );
+          return { totalCount, records };
+        }
+      }
+    } catch (err) {
+      // Fall back to local store
+    }
+  }
+
+  let allRecords = await fetchAllOperationsForDate(dateStr, targetWrenches, filterByWrenchList);
+  if (qRaw) {
+    const q = qRaw.toLowerCase();
+    allRecords = allRecords.filter(r =>
+      r.record_key.toLowerCase().includes(q) ||
+      r.engine_number.toLowerCase().includes(q) ||
+      r.wrench_id.toLowerCase().includes(q) ||
+      r.tool_name.toLowerCase().includes(q) ||
+      r.judgement.toLowerCase().includes(q)
+    );
+  }
+  allRecords.sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')));
+
+  return {
+    totalCount: allRecords.length,
+    records: allRecords.slice(offset, offset + limitNum)
+  };
 }
 
 /**
  * Bulk-fetch tightening operations across target wrenches for either a specific date
  * (`YYYY-MM-DD`) or `'ALL'` (whole retained 3-month history).
  */
-async function fetchAllOperationsForDate(dateStr = 'ALL', targetWrenches = []) {
+async function fetchAllOperationsForDate(dateStr = 'ALL', targetWrenches = [], filterByWrenchList = false) {
   const allDates = isAllDatesParam(dateStr);
   const cutoffIso = getRetentionCutoffKeys().iso;
   const targetDate = allDates ? null : String(dateStr).trim();
@@ -250,26 +445,30 @@ async function fetchAllOperationsForDate(dateStr = 'ALL', targetWrenches = []) {
   const pgStatus = getPostgresStatus();
   const wrenchMap = new Map(targetWrenches.map(w => [w.wrench_id, w]));
 
+  if (filterByWrenchList && wrenchMap.size === 0) {
+    return [];
+  }
+
   if (pgStatus.connected && pgStatus.tablesReady) {
     try {
       const sqlRes = allDates
         ? await query(
-            `SELECT * FROM wrench_tightening_cycles
+            `SELECT ${CYCLE_SELECT_COLS} FROM wrench_tightening_cycles
              WHERE tightening_time >= $1::timestamptz
              ORDER BY tightening_time DESC, cycle_counter DESC`,
             [`${cutoffIso} 00:00:00`]
           )
         : await query(
-            `SELECT * FROM wrench_tightening_cycles
+            `SELECT ${CYCLE_SELECT_COLS} FROM wrench_tightening_cycles
              WHERE tightening_time >= $1::timestamptz
                AND tightening_time < $2::timestamptz
              ORDER BY tightening_time DESC, cycle_counter DESC`,
             [`${targetDate} 00:00:00`, `${nextDate} 00:00:00`]
           );
 
-      if (sqlRes && sqlRes.rows) {
+      if (sqlRes && !sqlRes._fromFallback && sqlRes.rows) {
         return sqlRes.rows
-          .filter(row => wrenchMap.size === 0 || wrenchMap.has(row.wrench_id))
+          .filter(row => !filterByWrenchList || wrenchMap.has(row.wrench_id))
           .map(row => mapCycleRowToOperation(row, wrenchMap.get(row.wrench_id) || defaultFallbackAsset(row)));
       }
     } catch (err) {
@@ -279,7 +478,7 @@ async function fetchAllOperationsForDate(dateStr = 'ALL', targetWrenches = []) {
 
   return localFallbackCycles
     .filter(c => {
-      if (wrenchMap.size > 0 && !wrenchMap.has(c.wrench_id)) return false;
+      if ((filterByWrenchList || wrenchMap.size > 0) && !wrenchMap.has(c.wrench_id)) return false;
       const rowDate = extractDateIso(c.tightening_time);
       if (!rowDate || rowDate < cutoffIso) return false;
       return allDates ? true : rowDate === targetDate;
@@ -290,6 +489,7 @@ async function fetchAllOperationsForDate(dateStr = 'ALL', targetWrenches = []) {
 
 module.exports = {
   fetchWrenchOperations,
+  fetchPaginatedOperations,
   fetchAllOperationsForDate,
   getAvailableStoredDates,
   generateRecordKey,

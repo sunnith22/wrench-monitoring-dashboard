@@ -1,4 +1,4 @@
-const { query, localFallbackCycles, localFallbackSyncLogs, getPostgresStatus } = require('../config/postgresDB');
+const { query, localFallbackCycles, localFallbackSyncLogs, getPostgresStatus, bumpDataVersion } = require('../config/postgresDB');
 const { getSystemDateKeys, extractDateIso } = require('../utils/dateUtils');
 
 const DEFAULT_RETENTION_MONTHS = parseInt(process.env.DATA_RETENTION_MONTHS || '3', 10) || 3;
@@ -73,6 +73,7 @@ async function pruneExpiredTelemetry(months = DEFAULT_RETENTION_MONTHS, referenc
   }
 
   if (pgCyclesDeleted > 0 || localCyclesDeleted > 0) {
+    bumpDataVersion();
     console.log(
       `🧹 [Retention Policy (${months}m)] Deleted expired records older than ${cutoffIso}: PostgreSQL=${pgCyclesDeleted}, LocalCache=${localCyclesDeleted}`
     );

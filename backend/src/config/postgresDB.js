@@ -11,6 +11,7 @@ let pool = null;
 let isConnected = false;
 let isTablesReady = false;
 let connectionError = null;
+let telemetryVersion = 1;
 
 // Local In-Memory Resilient Store (active if plant network 10.82.126.44 is unreachable or tables missing)
 const localFallbackCycles = [];
@@ -52,6 +53,8 @@ async function ensureSchema(client) {
         CONSTRAINT uq_wrench_cycle UNIQUE (wrench_id, tightening_time, cycle_counter)
       );
       CREATE INDEX IF NOT EXISTS idx_wrench_cycles_lookup ON wrench_tightening_cycles(wrench_id, tightening_time);
+      CREATE INDEX IF NOT EXISTS idx_cycles_wrench_time ON wrench_tightening_cycles(wrench_id, tightening_time DESC);
+      CREATE INDEX IF NOT EXISTS idx_cycles_tightening_time ON wrench_tightening_cycles(tightening_time DESC);
       CREATE INDEX IF NOT EXISTS idx_wrench_cycles_station ON wrench_tightening_cycles(station, folder);
 
       CREATE TABLE IF NOT EXISTS shift_sync_logs (
@@ -85,7 +88,7 @@ try {
     max: 20,                          // Maximum 20 connections in pool
     min: 2,                           // Keep 2 idle connections ready
     idleTimeoutMillis: 30000,         // Close idle connections after 30s
-    connectionTimeoutMillis: 3500     // Return error if connection cannot be acquired in 3.5s
+    connectionTimeoutMillis: 8000     // Wait up to 8s during heavy sync bursts
   });
 
   // Align PostgreSQL session timezone with Node host system timezone so system-date queries match
@@ -188,11 +191,11 @@ function executeInMemoryQuery(text, params) {
       }
     }
 
-    return { rows, rowCount: rows.length };
+    return { rows, rowCount: rows.length, _fromFallback: true };
   }
 
   if (sql.startsWith('SELECT') && sql.includes('SHIFT_SYNC_LOGS')) {
-    return { rows: [...localFallbackSyncLogs].reverse().slice(0, 50), rowCount: localFallbackSyncLogs.length };
+    return { rows: [...localFallbackSyncLogs].reverse().slice(0, 50), rowCount: localFallbackSyncLogs.length, _fromFallback: true };
   }
 
   if (sql.startsWith('INSERT INTO WRENCH_TIGHTENING_CYCLES')) {
@@ -216,7 +219,7 @@ function executeInMemoryQuery(text, params) {
       created_at: new Date().toISOString()
     };
     localFallbackCycles.push(newRecord);
-    return { rows: [newRecord], rowCount: 1 };
+    return { rows: [newRecord], rowCount: 1, _fromFallback: true };
   }
 
   if (sql.startsWith('INSERT INTO SHIFT_SYNC_LOGS')) {
@@ -233,14 +236,27 @@ function executeInMemoryQuery(text, params) {
       created_at: new Date().toISOString()
     };
     localFallbackSyncLogs.push(newLog);
-    return { rows: [newLog], rowCount: 1 };
+    return { rows: [newLog], rowCount: 1, _fromFallback: true };
   }
 
-  return { rows: [], rowCount: 0 };
+  return { rows: [], rowCount: 0, _fromFallback: true };
+}
+
+function setConnected(status) {
+  isConnected = Boolean(status);
+  if (isConnected) connectionError = null;
 }
 
 function setTablesReady(status) {
   isTablesReady = Boolean(status);
+}
+
+function bumpDataVersion() {
+  telemetryVersion++;
+}
+
+function getDataVersion() {
+  return telemetryVersion;
 }
 
 function getPostgresStatus() {
@@ -261,7 +277,10 @@ module.exports = {
   pool,
   query,
   getPostgresStatus,
+  setConnected,
   setTablesReady,
+  bumpDataVersion,
+  getDataVersion,
   localFallbackCycles,
   localFallbackSyncLogs
 };

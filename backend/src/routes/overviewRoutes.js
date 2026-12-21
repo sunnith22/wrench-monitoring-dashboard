@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { ALL_WRENCH_ASSETS, ASSEMBLIES_METADATA } = require('../data/wrenchCatalog');
 const { localFallbackCycles, getPostgresStatus, query } = require('../config/postgresDB');
-const { getSystemDateKeys, extractDateIso } = require('../utils/dateUtils');
+const { getSystemDateKeys, extractDateIso, formatLocalTimestamp, addDaysIso } = require('../utils/dateUtils');
 const { getToolThresholdDetails, getLatestToolChangeMap } = require('../services/configService');
 
 // In-Memory store for active alert records (starts empty; populated strictly from real breaches)
@@ -24,6 +24,7 @@ router.get('/', async (req, res) => {
   const yokotaCount = ALL_WRENCH_ASSETS.filter(w => w.brand === 'YOKOTA').length;
 
   const todayIso = getSystemDateKeys().iso;
+  const tomorrowIso = addDaysIso(todayIso, 1);
   const pgStatus = getPostgresStatus();
   const isPgLive = pgStatus.connected && pgStatus.tablesReady;
 
@@ -43,12 +44,15 @@ router.get('/', async (req, res) => {
            torque_status,
            pulse_status
          FROM wrench_tightening_cycles
-         WHERE TO_CHAR(tightening_time::timestamptz, 'YYYY-MM-DD') = $1
+         WHERE tightening_time >= $1::timestamptz
+           AND tightening_time < $2::timestamptz
          ORDER BY tightening_time ASC, cycle_counter ASC;`,
-        [todayIso]
+        [`${todayIso} 00:00:00`, `${tomorrowIso} 00:00:00`]
       );
-      if (sqlRes && sqlRes.rows) {
+      if (sqlRes && !sqlRes._fromFallback && sqlRes.rows) {
         todayRows = sqlRes.rows;
+      } else {
+        dataFeedHealth = 'Local Store Fallback';
       }
     } catch (err) {
       dataFeedHealth = 'Local Store Fallback';
@@ -163,7 +167,7 @@ router.get('/', async (req, res) => {
         consecutive_breaches: consecutiveBreaches,
         total_cycles_today: wRows.length,
         last_pulse: lastCycle ? Number(lastCycle.pulse_count || 0) : null,
-        last_time: lastCycle ? String(lastCycle.tightening_time) : null,
+        last_time: lastCycle ? formatLocalTimestamp(lastCycle.tightening_time) : null,
         upper_limit: upperLimit,
         lower_limit: lowerLimit
       };

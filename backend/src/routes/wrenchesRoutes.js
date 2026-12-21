@@ -109,7 +109,18 @@ router.get('/:wrenchId', async (req, res) => {
       } catch (e) {}
     }
 
-    const availableDates = await getAvailableStoredDates(wrench);
+    // Derive available dates directly from rawRecords in ALL mode to avoid a duplicate DB scan
+    let availableDates = [];
+    if (isAllDates) {
+      const dateSet = new Set();
+      for (const r of rawRecords) {
+        const ts = String(r.timestamp || '');
+        if (ts.length >= 10) dateSet.add(ts.slice(0, 10));
+      }
+      availableDates = Array.from(dateSet).sort((a, b) => b.localeCompare(a));
+    } else {
+      availableDates = await getAvailableStoredDates(wrench);
+    }
     const toolChanges = isAllDates
       ? getToolChanges({ wrench_id: wrench.wrench_id }).filter(tc => !tc.date || tc.date >= retentionCutoffIso)
       : getToolChanges({ wrench_id: wrench.wrench_id, date: targetDate });

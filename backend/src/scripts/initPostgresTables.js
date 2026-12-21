@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { pool, setTablesReady } = require('../config/postgresDB');
+const { pool, setConnected, setTablesReady } = require('../config/postgresDB');
 
 async function initializeTables() {
   if (!pool) {
@@ -15,6 +15,7 @@ async function initializeTables() {
   let client = null;
   try {
     client = await pool.connect();
+    setConnected(true);
 
     // 1. Check if table already exists (works even for non-superusers without error)
     const checkRes = await client.query(`
@@ -23,6 +24,16 @@ async function initializeTables() {
 
     if (checkRes.rows[0]?.tbl_exists) {
       console.log('✅ [PostgreSQL Init] Table `wrench_tightening_cycles` is verified and active on PostgreSQL server!');
+      // Best-effort ensure performance indexes exist even if table was created with older script
+      try {
+        await client.query(`
+          CREATE INDEX IF NOT EXISTS idx_cycles_wrench_time ON wrench_tightening_cycles(wrench_id, tightening_time DESC);
+          CREATE INDEX IF NOT EXISTS idx_cycles_tightening_time ON wrench_tightening_cycles(tightening_time DESC);
+          CREATE INDEX IF NOT EXISTS idx_wrench_cycles_station ON wrench_tightening_cycles(station, folder);
+        `);
+      } catch (idxErr) {
+        // Ignore if non-owner role lacks CREATE INDEX permission
+      }
       setTablesReady(true);
       return;
     }

@@ -1,6 +1,7 @@
 require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
+const zlib = require('zlib');
 const { getPostgresStatus } = require('./src/config/postgresDB');
 const { initializeTables } = require('./src/scripts/initPostgresTables');
 
@@ -21,6 +22,29 @@ const PORT = process.env.PORT || 8143;
 
 app.use(cors());
 app.use(express.json());
+
+// Compress large JSON telemetry responses over LAN using Node built-in gzip
+app.use((req, res, next) => {
+  const origJson = res.json.bind(res);
+  res.json = (body) => {
+    const acceptEnc = String(req.headers['accept-encoding'] || '');
+    if (!acceptEnc.includes('gzip')) {
+      return origJson(body);
+    }
+    const jsonStr = JSON.stringify(body);
+    if (jsonStr.length < 2048) {
+      return origJson(body);
+    }
+    return zlib.gzip(Buffer.from(jsonStr), (err, compressed) => {
+      if (err) return origJson(body);
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      return res.status(res.statusCode || 200).send(compressed);
+    });
+  };
+  next();
+});
 
 // Routes
 app.use('/api/dashboard/overview', overviewRoutes);

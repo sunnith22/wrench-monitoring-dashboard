@@ -11,22 +11,19 @@ export default function WrenchMapPage({ onSelectWrench, onNavigateTab }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    TngaApi.getWrenches()
-      .then(res => {
-        const list = res.data || [];
-        setBrandCounts({
-          total: list.length,
-          uryu: list.filter(w => w.brand === 'URYU').length,
-          yokota: list.filter(w => w.brand === 'YOKOTA').length
-        });
-      })
-      .catch(() => {});
-  }, []);
-
-  useEffect(() => {
     setLoading(true);
     TngaApi.getWrenches({ search: searchTerm, assembly: assemblyFilter, brand: brandFilter })
-      .then(res => setWrenches(res.data || []))
+      .then(res => {
+        const list = res.data || [];
+        setWrenches(list);
+        if (!searchTerm && assemblyFilter === 'ALL' && brandFilter === 'ALL') {
+          setBrandCounts({
+            total: list.length,
+            uryu: list.filter(w => w.brand === 'URYU').length,
+            yokota: list.filter(w => w.brand === 'YOKOTA').length
+          });
+        }
+      })
       .catch(console.error)
       .finally(() => setLoading(false));
   }, [searchTerm, assemblyFilter, brandFilter]);

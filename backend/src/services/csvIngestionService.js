@@ -34,7 +34,7 @@ const fsp = require('fs').promises;
 const path = require('path');
 const readline = require('readline');
 const { ALL_WRENCH_ASSETS, registerAutoDiscoveredWrench } = require('../data/wrenchCatalog');
-const { query, localFallbackCycles, getPostgresStatus } = require('../config/postgresDB');
+const { query, localFallbackCycles, getPostgresStatus, bumpDataVersion } = require('../config/postgresDB');
 const {
   getToolThreshold,
   getToolLowerThreshold,
@@ -43,7 +43,7 @@ const {
 } = require('./configService');
 const { dispatchPulseEmailAlert } = require('./emailService');
 const { recordAlert } = require('../routes/overviewRoutes');
-const { getSystemDateKeys, normalizeCsvTimestamp, extractDateIso } = require('../utils/dateUtils');
+const { getSystemDateKeys, normalizeCsvTimestamp, extractDateIso, addDaysIso } = require('../utils/dateUtils');
 const { pruneExpiredTelemetry, getRetentionCutoffKeys } = require('./dataRetentionService');
 
 // Mount Paths (Server 10.82.126.73 mounts or Windows network shares)
@@ -64,6 +64,7 @@ const fileLineTracker = new Map();
 const processedIndividualFiles = new Set();
 const consecutiveBreachState = new Map(); // wrenchId -> { count, pulses }
 const syncedHistoricalDates = new Set(); // YYYY-MM-DD past dates backfilled within 3m retention
+const emptyDirectFolderCache = new Map(); // folder_date -> expiryEpochMs
 let lastSyncedDateCompact = null;
 
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
@@ -343,6 +344,11 @@ function parseIndividualCycleFileSafely(filePath, fileName, targetDateIso = getS
       }
     });
 
+    rl.on('error', () => {
+      cleanup();
+      resolve(null);
+    });
+
     rl.on('close', () => {
       if (!resolved) resolved = true;
       if (!finalRowData) return resolve(null);
@@ -410,72 +416,87 @@ async function parseYokotaDailyLogSafely(filePath, fileName, targetDateIso = get
   try {
     fileStream = fs.createReadStream(filePath, { flags: 'r', encoding: 'utf8', highWaterMark: 16384 });
   } catch (err) {
-    return { lookupByKey: new Map(), newRows: [] };
+    return { lookupByKey: new Map(), newRows: [], lastLine: lastLineRead, failed: true };
   }
 
   const fileYear = (String(fileName || '').match(/(20\d{2})\d{4}/) || [])[1] || targetDateIso.slice(0, 4);
   const rl = readline.createInterface({ input: fileStream, crlfDelay: Infinity });
+  const attachError = (stream) => stream.on('error', () => {});
+  attachError(fileStream);
+  attachError(rl);
+
   const lookupByKey = new Map();
   const newRows = [];
   let currentLine = 0;
+  let failed = false;
 
-  for await (const line of rl) {
-    currentLine++;
-    const trimmed = line.trim();
-    if (!trimmed) continue;
+  try {
+    for await (const line of rl) {
+      currentLine++;
+      const trimmed = line.trim();
+      if (!trimmed) continue;
 
-    const m = trimmed.match(YOKOTA_SUMMARY_LINE_RE);
-    if (!m) continue;
+      const m = trimmed.match(YOKOTA_SUMMARY_LINE_RE);
+      if (!m) continue;
 
-    const controllerFolder = m[1];
-    const workNo = m[3];
-    const torque = parseFloat(m[5]) || 0;
-    const angle = parseFloat(m[7]) || 0;
-    const finalTimeCs = parseFloat(m[9]) || 0;
-    const summaryPulse = parseInt(m[10], 10) || 0;
-    const rawStatus = String(m[11] || 'OK').toUpperCase();
-    const judgement = rawStatus === 'OK' ? 'OK' : 'NG';
-    const month = m[12];
-    const day = m[13];
-    const hhmmss = m[14];
-    const dateIso = `${fileYear}-${month}-${day}`;
+      const controllerFolder = m[1];
+      const workNo = m[3];
+      const torque = parseFloat(m[5]) || 0;
+      const angle = parseFloat(m[7]) || 0;
+      const finalTimeCs = parseFloat(m[9]) || 0;
+      const summaryPulse = parseInt(m[10], 10) || 0;
+      const rawStatus = String(m[11] || 'OK').toUpperCase();
+      const judgement = rawStatus === 'OK' ? 'OK' : 'NG';
+      const month = m[12];
+      const day = m[13];
+      const hhmmss = m[14];
+      const dateIso = `${fileYear}-${month}-${day}`;
 
-    if (dateIso !== targetDateIso) continue;
+      if (dateIso !== targetDateIso) continue;
 
-    const tighteningTime = `${dateIso} ${hhmmss}`;
-    const cycleCounter = parseInt(hhmmss.replace(/:/g, ''), 10) || currentLine;
-    const normFolder = String(controllerFolder).replace(/^0+/, '') || '0';
-    const key = `${normFolder}_${tighteningTime}`;
+      const tighteningTime = `${dateIso} ${hhmmss}`;
+      const cycleCounter = parseInt(hhmmss.replace(/:/g, ''), 10) || currentLine;
+      const normFolder = String(controllerFolder).replace(/^0+/, '') || '0';
+      const key = `${normFolder}_${tighteningTime}`;
 
-    const parsedRow = {
-      controllerFolder,
-      tighteningTime,
-      receptionTime: tighteningTime,
-      workNo,
-      pulseCount: summaryPulse,
-      torque,
-      angle,
-      duration: Number((finalTimeCs / 100).toFixed(2)),
-      judgement,
-      cycleCounter,
-      sourceFile: fileName
-    };
+      const parsedRow = {
+        controllerFolder,
+        tighteningTime,
+        receptionTime: tighteningTime,
+        workNo,
+        pulseCount: summaryPulse,
+        torque,
+        angle,
+        duration: Number((finalTimeCs / 100).toFixed(2)),
+        judgement,
+        cycleCounter,
+        sourceFile: fileName
+      };
 
-    lookupByKey.set(key, parsedRow);
-    if (ignoreTracker || currentLine > lastLineRead) {
-      newRows.push(parsedRow);
+      lookupByKey.set(key, parsedRow);
+      if (ignoreTracker || currentLine > lastLineRead) {
+        newRows.push(parsedRow);
+      }
     }
+  } catch (readErr) {
+    failed = true;
+    console.warn(`⚠️ [Yokota Log Read Error] ${fileName}: ${readErr.message}`);
+  } finally {
+    try { rl.close(); } catch (e) {}
+    try { fileStream.destroy(); } catch (e) {}
   }
 
-  if (!ignoreTracker) {
-    fileLineTracker.set(filePath, currentLine);
-  }
-  return { lookupByKey, newRows };
+  return {
+    lookupByKey,
+    newRows,
+    lastLine: failed ? lastLineRead : currentLine,
+    failed
+  };
 }
 
 /**
  * Parses summary CSV file (e.g. F-Data*.csv) incrementally, strictly keeping rows
- * that match targetDateIso (system date today).
+ * that match targetDateIso. Fault-isolated against locked/mid-write SMB files.
  */
 async function parseSummaryCsvFileSafely(filePath, targetDateIso = getSystemDateKeys().iso, ignoreTracker = false) {
   const lastLineRead = ignoreTracker ? 0 : (fileLineTracker.get(filePath) || 0);
@@ -484,84 +505,96 @@ async function parseSummaryCsvFileSafely(filePath, targetDateIso = getSystemDate
   try {
     fileStream = fs.createReadStream(filePath, { flags: 'r', encoding: 'utf8', highWaterMark: 8192 });
   } catch (err) {
-    return [];
+    return { newRows: [], lastLine: lastLineRead, failed: true };
   }
 
   const rl = readline.createInterface({ input: fileStream, crlfDelay: Infinity });
+  rl.on('error', () => {});
+  fileStream.on('error', () => {});
+
   let currentLine = 0;
   let headerLine = 0;
   let headerIndexMap = {};
   const newRows = [];
+  let failed = false;
 
-  for await (const line of rl) {
-    currentLine++;
-    const trimmed = line.trim();
-    if (!trimmed) continue;
+  try {
+    for await (const line of rl) {
+      currentLine++;
+      const trimmed = line.trim();
+      if (!trimmed) continue;
 
-    const lowerTrimmed = trimmed.toLowerCase();
-    const looksLikeHeader =
-      (lowerTrimmed.includes('tightening date/time') || lowerTrimmed.includes('date/time')) &&
-      (lowerTrimmed.includes('pulses') || lowerTrimmed.includes('pulse') || lowerTrimmed.includes('torque'));
+      const lowerTrimmed = trimmed.toLowerCase();
+      const looksLikeHeader =
+        (lowerTrimmed.includes('tightening date/time') || lowerTrimmed.includes('date/time')) &&
+        (lowerTrimmed.includes('pulses') || lowerTrimmed.includes('pulse') || lowerTrimmed.includes('torque'));
 
-    if (looksLikeHeader || (headerLine === 0 && currentLine === 4 && !/^\d{4}[\/-]/.test(trimmed))) {
-      const headers = trimmed.split(',').map(h =>
-        h.replace(/^"|"$/g, '').trim()
-      );
+      if (looksLikeHeader || (headerLine === 0 && currentLine === 4 && !/^\d{4}[\/-]/.test(trimmed))) {
+        const headers = trimmed.split(',').map(h =>
+          h.replace(/^"|"$/g, '').trim()
+        );
 
-      headers.forEach((h, idx) => {
-        headerIndexMap[h.toLowerCase()] = idx;
-      });
+        headers.forEach((h, idx) => {
+          headerIndexMap[h.toLowerCase()] = idx;
+        });
 
-  // console.log('Detected CSV Headers:', headers);
-
-  continue;
-}
-
-    const dataStartLine = headerLine > 0 ? headerLine : 4;
-    if (currentLine > dataStartLine && (ignoreTracker || currentLine > lastLineRead)) {
-      const cols = trimmed.split(',').map(c => c.replace(/^"|"$/g, '').trim());
-
-      const getVal = (...keys) => {
-        for (const k of keys) {
-          const idx = headerIndexMap[k.toLowerCase()];
-          if (idx !== undefined && cols[idx] !== undefined) return cols[idx];
-        }
-        return '';
-      };
-
-      const rawTime = getVal('tightening date/time', 'date/time', 'timestamp') || cols[0] || '';
-      const tighteningTime = rawTime ? normalizeCsvTimestamp(rawTime, targetDateIso) : '';
-      if (!tighteningTime || extractDateIso(tighteningTime) !== targetDateIso) {
-        continue; // Strictly match target calendar date
+        headerLine = currentLine;
+        continue;
       }
 
-      const workNo = getVal('workno.', 'work no', 'barcode') || String(currentLine - dataStartLine);
-      const pulseRaw = getVal('number of pulses', 'no.of pulses', 'no.of.pulse', 'pulses', 'puls') || cols[3] || '0';
-      const torqueRaw = getVal('torque', 'trq') || cols[4] || '0';
-      const angleRaw = getVal('angle', 'deg') || cols[5] || '0';
-      const durationRaw = getVal('tightening time', 'duration', 'time') || '0';
-      const judgement = (getVal('judgement', 'judgment', 'status') || 'OK').toUpperCase().includes('NG') ? 'NG' : 'OK';
-      const count = parseInt(getVal('count') || workNo || String(currentLine - dataStartLine), 10) || (currentLine - dataStartLine);
+      const dataStartLine = headerLine > 0 ? headerLine : 4;
+      if (currentLine > dataStartLine && (ignoreTracker || currentLine > lastLineRead)) {
+        const cols = trimmed.split(',').map(c => c.replace(/^"|"$/g, '').trim());
 
-      newRows.push({
-        tighteningTime,
-        receptionTime: tighteningTime,
-        workNo,
-        pulseCount: parseInt(pulseRaw, 10) || 0,
-        torque: parseFloat(torqueRaw) || 0,
-        angle: parseFloat(angleRaw) || 0,
-        duration: parseFloat(durationRaw) || 0,
-        judgement,
-        cycleCounter: count,
-        sourceFile: path.basename(filePath)
-      });
+        const getVal = (...keys) => {
+          for (const k of keys) {
+            const idx = headerIndexMap[k.toLowerCase()];
+            if (idx !== undefined && cols[idx] !== undefined) return cols[idx];
+          }
+          return '';
+        };
+
+        const rawTime = getVal('tightening date/time', 'date/time', 'timestamp') || cols[0] || '';
+        const tighteningTime = rawTime ? normalizeCsvTimestamp(rawTime, targetDateIso) : '';
+        if (!tighteningTime || extractDateIso(tighteningTime) !== targetDateIso) {
+          continue; // Strictly match target calendar date
+        }
+
+        const workNo = getVal('workno.', 'work no', 'barcode') || String(currentLine - dataStartLine);
+        const pulseRaw = getVal('number of pulses', 'no.of pulses', 'no.of.pulse', 'pulses', 'puls') || cols[3] || '0';
+        const torqueRaw = getVal('torque', 'trq') || cols[4] || '0';
+        const angleRaw = getVal('angle', 'deg') || cols[5] || '0';
+        const durationRaw = getVal('tightening time', 'duration', 'time') || '0';
+        const judgement = (getVal('judgement', 'judgment', 'status') || 'OK').toUpperCase().includes('NG') ? 'NG' : 'OK';
+        const count = parseInt(getVal('count') || workNo || String(currentLine - dataStartLine), 10) || (currentLine - dataStartLine);
+
+        newRows.push({
+          tighteningTime,
+          receptionTime: tighteningTime,
+          workNo,
+          pulseCount: parseInt(pulseRaw, 10) || 0,
+          torque: parseFloat(torqueRaw) || 0,
+          angle: parseFloat(angleRaw) || 0,
+          duration: parseFloat(durationRaw) || 0,
+          judgement,
+          cycleCounter: count,
+          sourceFile: path.basename(filePath)
+        });
+      }
     }
+  } catch (readErr) {
+    failed = true;
+    console.warn(`⚠️ [Summary CSV Read Error] ${path.basename(filePath)}: ${readErr.message}`);
+  } finally {
+    try { rl.close(); } catch (e) {}
+    try { fileStream.destroy(); } catch (e) {}
   }
 
-  if (!ignoreTracker) {
-    fileLineTracker.set(filePath, currentLine);
-  }
-  return newRows;
+  return {
+    newRows,
+    lastLine: failed ? lastLineRead : currentLine,
+    failed
+  };
 }
 
 /**
@@ -599,8 +632,8 @@ async function seedBreachStateFromPostgres(wrenchId, upperLimit, lowerLimit, con
 }
 
 /**
- * Inserts parsed cycles into PostgreSQL on 10.82.126.44
- * Uses ON CONFLICT (wrench_id, tightening_time, cycle_counter) DO NOTHING
+ * Inserts parsed cycles into PostgreSQL on 10.82.126.44 using chunked batch UNNEST upserts.
+ * Uses ON CONFLICT (wrench_id, tightening_time, cycle_counter) DO NOTHING.
  * Enforces the 3-month retention window and sends alert email ONLY on live cycles
  * when consecutive breaches >= configured continuous breach frequency.
  */
@@ -609,6 +642,7 @@ async function insertCyclesToPostgres(wrench, cycles, options = {}) {
   const cutoffIso = retentionCutoffIso || getRetentionCutoffKeys().iso;
   let inserted = 0;
   let skipped = 0;
+  let dbFailed = false;
   const pgStatus = getPostgresStatus();
   const isPgLive = pgStatus.connected && pgStatus.tablesReady;
   const activeLimit = getToolThreshold(wrench.wrench_id) || wrench.default_pulse_threshold || 25;
@@ -617,16 +651,26 @@ async function insertCyclesToPostgres(wrench, cycles, options = {}) {
   const toolEmailEnabled = thresholdDetails?.email_trigger_enabled !== false;
   const consecutiveRequired = getConsecutiveBreachCount();
 
-  // Filter out cycles older than the 3-month retention cutoff and sort chronologically
-  const validCycles = (cycles || []).filter(c => {
+  // Filter out cycles older than the 3-month retention cutoff, deduplicate within batch, and sort chronologically
+  const seenBatchKeys = new Set();
+  const validCycles = [];
+  for (const c of (cycles || [])) {
     const rowDate = extractDateIso(c.tighteningTime);
-    return !rowDate || rowDate >= cutoffIso;
-  });
+    if (rowDate && rowDate < cutoffIso) continue;
+    const dedupKey = `${c.tighteningTime}__${c.cycleCounter}`;
+    if (seenBatchKeys.has(dedupKey)) continue;
+    seenBatchKeys.add(dedupKey);
+    validCycles.push(c);
+  }
 
-  const orderedCycles = [...validCycles].sort((a, b) => {
+  const orderedCycles = validCycles.sort((a, b) => {
     const cmp = String(a.tighteningTime || '').localeCompare(String(b.tighteningTime || ''));
     return cmp !== 0 ? cmp : (Number(a.cycleCounter || 0) - Number(b.cycleCounter || 0));
   });
+
+  if (orderedCycles.length === 0) {
+    return { inserted: 0, skipped: 0, dbFailed: false };
+  }
 
   if (
     !suppressAlerts &&
@@ -637,7 +681,7 @@ async function insertCyclesToPostgres(wrench, cycles, options = {}) {
     await seedBreachStateFromPostgres(wrench.wrench_id, activeLimit, lowerLimit, consecutiveRequired);
   }
 
-  for (const c of orderedCycles) {
+  const prepared = orderedCycles.map(c => {
     const isPulseBreach = c.pulseCount > activeLimit || c.pulseCount < lowerLimit;
     const pulseStatus = isPulseBreach
       ? 'CRITICAL'
@@ -645,46 +689,95 @@ async function insertCyclesToPostgres(wrench, cycles, options = {}) {
     const torqueStatus = c.judgement === 'NG' ? 'NG' : 'OK';
     const rawWork = String(c.workNo || '1').trim();
     const engineNo = /^\d+$/.test(rawWork) ? `ENG-${rawWork.padStart(4, '0')}` : rawWork;
+    return {
+      raw: c,
+      isPulseBreach,
+      pulseStatus,
+      torqueStatus,
+      rawWork,
+      engineNo,
+      key: `${c.tighteningTime}__${c.cycleCounter}`
+    };
+  });
 
-    try {
-      let rowInserted = false;
-      if (isPgLive) {
+  const existingFallbackKeys = new Set();
+  for (const f of localFallbackCycles) {
+    if (f.wrench_id === wrench.wrench_id) {
+      existingFallbackKeys.add(`${f.tightening_time}__${f.cycle_counter}`);
+    }
+  }
+
+  const BATCH_SIZE = 250;
+  for (let startIdx = 0; startIdx < prepared.length; startIdx += BATCH_SIZE) {
+    const chunk = prepared.slice(startIdx, startIdx + BATCH_SIZE);
+    const insertedChunkKeys = new Set();
+
+    if (isPgLive) {
+      try {
         const sqlRes = await query(
           `INSERT INTO wrench_tightening_cycles (
             wrench_id, tool_name, station, folder, line, engine_no,
             tightening_time, reception_time, torque_val, torque_status,
             angle_val, angle_status, pulse_count, pulse_status, cycle_counter
-          ) VALUES (
-            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15
+          )
+          SELECT * FROM UNNEST(
+            $1::varchar[],
+            $2::varchar[],
+            $3::varchar[],
+            $4::varchar[],
+            $5::varchar[],
+            $6::varchar[],
+            $7::timestamptz[],
+            $8::timestamptz[],
+            $9::numeric[],
+            $10::varchar[],
+            $11::numeric[],
+            $12::varchar[],
+            $13::int4[],
+            $14::varchar[],
+            $15::int8[]
           )
           ON CONFLICT (wrench_id, tightening_time, cycle_counter) DO NOTHING
-          RETURNING id;`,
+          RETURNING TO_CHAR(tightening_time, 'YYYY-MM-DD HH24:MI:SS') AS ts_str, cycle_counter;`,
           [
-            wrench.wrench_id,
-            wrench.tool_name,
-            String(wrench.station),
-            String(wrench.folder),
-            wrench.line_code || wrench.line || 'MK1',
-            engineNo,
-            c.tighteningTime,
-            c.receptionTime,
-            c.torque,
-            torqueStatus,
-            c.angle,
-            'OK',
-            c.pulseCount,
-            pulseStatus,
-            c.cycleCounter
+            chunk.map(() => wrench.wrench_id),
+            chunk.map(() => wrench.tool_name),
+            chunk.map(() => String(wrench.station)),
+            chunk.map(() => String(wrench.folder)),
+            chunk.map(() => wrench.line_code || wrench.line || 'MK1'),
+            chunk.map(p => p.engineNo),
+            chunk.map(p => p.raw.tighteningTime),
+            chunk.map(p => p.raw.receptionTime || p.raw.tighteningTime),
+            chunk.map(p => p.raw.torque),
+            chunk.map(p => p.torqueStatus),
+            chunk.map(p => p.raw.angle),
+            chunk.map(() => 'OK'),
+            chunk.map(p => p.raw.pulseCount),
+            chunk.map(p => p.pulseStatus),
+            chunk.map(p => p.raw.cycleCounter)
           ]
         );
-        rowInserted = Boolean(sqlRes && sqlRes.rowCount > 0);
-      }
 
-      // Update local fallback cache
-      const alreadyInFallback = localFallbackCycles.some(
-        f => f.wrench_id === wrench.wrench_id && f.tightening_time === c.tighteningTime && f.cycle_counter === c.cycleCounter
-      );
-      if (!alreadyInFallback) {
+        if (sqlRes && !sqlRes._fromFallback) {
+          for (const row of (sqlRes.rows || [])) {
+            insertedChunkKeys.add(`${row.ts_str}__${row.cycle_counter}`);
+          }
+        } else {
+          dbFailed = true;
+          console.warn(`⚠️ [PostgreSQL Batch Insert Warning] ${wrench.wrench_id}: PostgreSQL fallback triggered; skipping tracker advancement so batch retries cleanly.`);
+        }
+      } catch (err) {
+        dbFailed = true;
+        console.warn(`[Cycle Batch Ingestion Error for ${wrench.wrench_id}]:`, err.message);
+      }
+    }
+
+    for (const item of chunk) {
+      const c = item.raw;
+      let rowInserted = false;
+
+      if (!existingFallbackKeys.has(item.key)) {
+        existingFallbackKeys.add(item.key);
         localFallbackCycles.push({
           id: localFallbackCycles.length + 1,
           wrench_id: wrench.wrench_id,
@@ -692,21 +785,25 @@ async function insertCyclesToPostgres(wrench, cycles, options = {}) {
           station: String(wrench.station),
           folder: String(wrench.folder),
           line: wrench.line_code || wrench.line || 'MK1',
-          engine_no: engineNo,
+          engine_no: item.engineNo,
           tightening_time: c.tighteningTime,
           reception_time: c.receptionTime,
           torque_val: c.torque,
-          torque_status: torqueStatus,
+          torque_status: item.torqueStatus,
           angle_val: c.angle,
           angle_status: 'OK',
           pulse_count: c.pulseCount,
-          pulse_status: pulseStatus,
+          pulse_status: item.pulseStatus,
           duration_sec: c.duration || 0,
           source_file: c.sourceFile || 'LIVE_MOUNT_CSV',
           cycle_counter: c.cycleCounter,
           created_at: new Date().toISOString()
         });
         if (!isPgLive) rowInserted = true;
+      }
+
+      if (isPgLive && !dbFailed) {
+        rowInserted = insertedChunkKeys.has(item.key);
       }
 
       if (rowInserted) inserted++;
@@ -716,7 +813,7 @@ async function insertCyclesToPostgres(wrench, cycles, options = {}) {
       if (rowInserted && !suppressAlerts) {
         const streak = consecutiveBreachState.get(wrench.wrench_id) || { count: 0, pulses: [] };
 
-        if (isPulseBreach) {
+        if (item.isPulseBreach) {
           streak.count += 1;
           streak.pulses.push(c.pulseCount);
           while (streak.pulses.length > consecutiveRequired) {
@@ -736,8 +833,8 @@ async function insertCyclesToPostgres(wrench, cycles, options = {}) {
               observed_value: c.pulseCount,
               threshold_limit: activeLimit,
               unit: 'pulses',
-              engine_number: engineNo,
-              work_no: rawWork,
+              engine_number: item.engineNo,
+              work_no: item.rawWork,
               investigation_notes: `Consecutive pulse limit breaches (${streak.pulses.join(', ')}) outside allowed range [${lowerLimit}–${activeLimit}].`
             });
 
@@ -753,7 +850,7 @@ async function insertCyclesToPostgres(wrench, cycles, options = {}) {
                   lowerLimit,
                   torque: c.torque,
                   angle: c.angle,
-                  engineNumber: engineNo,
+                  engineNumber: item.engineNo,
                   timestamp: c.tighteningTime,
                   consecutiveBreaches: streak.count,
                   recentPulses: [...streak.pulses]
@@ -765,7 +862,6 @@ async function insertCyclesToPostgres(wrench, cycles, options = {}) {
                 console.warn(`[Alert Dispatch Warning]:`, alertErr.message);
               }
             }
-            // Reset streak after sustained alert evaluation so next alert requires fresh sustained breaches
             streak.count = 0;
             streak.pulses = [];
           } else {
@@ -785,12 +881,14 @@ async function insertCyclesToPostgres(wrench, cycles, options = {}) {
 
         consecutiveBreachState.set(wrench.wrench_id, streak);
       }
-    } catch (err) {
-      console.warn(`[Cycle Ingestion Error for ${wrench.wrench_id}]:`, err.message);
     }
   }
 
-  return { inserted, skipped };
+  if (inserted > 0) {
+    bumpDataVersion();
+  }
+
+  return { inserted, skipped, dbFailed };
 }
 
 /**
@@ -845,11 +943,15 @@ async function readActiveDateDirectoryCycles({
   const pendingYokotaSummaryByWrench = new Map();
   const groupedByWrench = new Map();
   const coveredLookupKeys = new Set();
+  const pendingLineTrackers = new Map(); // wrench_id -> Map<filePath, lastLine>
+  const pendingProcessedFiles = new Map(); // wrench_id -> Set<fullPath>
   let filesChecked = 0;
 
   const ensureGroup = (wrench) => {
     if (!groupedByWrench.has(wrench.wrench_id)) {
       groupedByWrench.set(wrench.wrench_id, { wrench, cycles: [] });
+      pendingLineTrackers.set(wrench.wrench_id, new Map());
+      pendingProcessedFiles.set(wrench.wrench_id, new Set());
     }
     return groupedByWrench.get(wrench.wrench_id);
   };
@@ -872,7 +974,7 @@ async function readActiveDateDirectoryCycles({
     if (item.meta.dateToken && item.meta.dateToken !== dateKeys.compact) continue;
 
     filesChecked++;
-    const { lookupByKey, newRows } = await parseYokotaDailyLogSafely(
+    const { lookupByKey, newRows, lastLine, failed } = await parseYokotaDailyLogSafely(
       item.fullPath,
       item.file,
       dateKeys.iso,
@@ -883,14 +985,19 @@ async function readActiveDateDirectoryCycles({
       yokotaSummaryLookup.set(k, v);
     }
 
-    if (newRows.length > 0) {
-      const wrench = resolveWrench(
-        item.meta.folderToken || newRows[0].controllerFolder || catalogFolder,
-        item.meta.ipToken || ipHint,
-        item.file,
-        preferredBrand || item.meta.brandHint
-      );
-      if (wrench) {
+    const wrench = resolveWrench(
+      item.meta.folderToken || (newRows[0]?.controllerFolder) || catalogFolder,
+      item.meta.ipToken || ipHint,
+      item.file,
+      preferredBrand || item.meta.brandHint
+    );
+
+    if (wrench) {
+      ensureGroup(wrench);
+      if (!bypassProcessedCache && !failed) {
+        pendingLineTrackers.get(wrench.wrench_id).set(item.fullPath, lastLine);
+      }
+      if (newRows.length > 0) {
         if (!pendingYokotaSummaryByWrench.has(wrench.wrench_id)) {
           pendingYokotaSummaryByWrench.set(wrench.wrench_id, { wrench, rows: [] });
         }
@@ -917,9 +1024,17 @@ async function readActiveDateDirectoryCycles({
 
     if (item.meta.isSummaryCsv) {
       filesChecked++;
-      const summaryRows = await parseSummaryCsvFileSafely(item.fullPath, dateKeys.iso, bypassProcessedCache);
+      const { newRows: summaryRows, lastLine, failed } = await parseSummaryCsvFileSafely(
+        item.fullPath,
+        dateKeys.iso,
+        bypassProcessedCache
+      );
+      const grp = ensureGroup(wrench);
+      if (!bypassProcessedCache && !failed) {
+        pendingLineTrackers.get(wrench.wrench_id).set(item.fullPath, lastLine);
+      }
       if (summaryRows.length > 0) {
-        ensureGroup(wrench).cycles.push(...summaryRows);
+        grp.cycles.push(...summaryRows);
       }
     } else if (item.meta.isIndividual) {
       if (item.meta.dateToken && item.meta.dateToken !== dateKeys.compact) {
@@ -928,13 +1043,20 @@ async function readActiveDateDirectoryCycles({
       }
 
       filesChecked++;
-      let fileMtime = null;
+      let fileStat = null;
       try {
-        fileMtime = (await fsp.stat(item.fullPath)).mtime;
-      } catch (e) {}
+        fileStat = await fsp.stat(item.fullPath);
+      } catch (e) {
+        continue; // Transient lock or vanished file; do not mark processed
+      }
 
-      const cycle = await parseIndividualCycleFileSafely(item.fullPath, item.file, dateKeys.iso, fileMtime);
-      if (!bypassProcessedCache) processedIndividualFiles.add(item.fullPath);
+      const cycle = await parseIndividualCycleFileSafely(
+        item.fullPath,
+        item.file,
+        dateKeys.iso,
+        fileStat.mtime
+      );
+      const grp = ensureGroup(wrench);
 
       if (cycle) {
         const folderNorm = String(wrench.folder || item.meta.folderToken || '').replace(/^0+/, '') || '0';
@@ -946,10 +1068,20 @@ async function readActiveDateDirectoryCycles({
           if (!cycle.duration && summaryInfo.duration) cycle.duration = summaryInfo.duration;
           coveredLookupKeys.add(lookupKey);
         }
-        ensureGroup(wrench).cycles.push(cycle);
+        grp.cycles.push(cycle);
+        if (!bypassProcessedCache) {
+          pendingProcessedFiles.get(wrench.wrench_id).add(item.fullPath);
+        }
+      } else if (!bypassProcessedCache) {
+        // Only retire unreadable/other-date files if already settled (>10s old and non-empty);
+        // fresh/0-byte in-progress controller files remain eligible on the next sync pass.
+        const fileAgeMs = Date.now() - fileStat.mtime.getTime();
+        if (fileStat.size > 0 && fileAgeMs > 10000) {
+          pendingProcessedFiles.get(wrench.wrench_id).add(item.fullPath);
+        }
       }
 
-      if (!bypassProcessedCache) await sleep(20);
+      if (!bypassProcessedCache) await sleep(2);
     }
   }
 
@@ -964,7 +1096,13 @@ async function readActiveDateDirectoryCycles({
     }
   }
 
-  return { groupedByWrench, filesChecked, totalCsvFiles: csvFiles.length };
+  return {
+    groupedByWrench,
+    pendingLineTrackers,
+    pendingProcessedFiles,
+    filesChecked,
+    totalCsvFiles: csvFiles.length
+  };
 }
 
 /**
@@ -1058,7 +1196,7 @@ async function discoverMountDateKeys(mountRoot, cutoffIso, maxIso) {
  *   - Tool-first root (URYU / Yokota): <root>/<folder>/[UEC-4800 | 120_*]/<YYYYMMDD>/*.csv
  */
 async function scanAndIngestMountRoot(mountRoot, dateKeys, sourceBrand = null, options = {}) {
-  const { suppressAlerts = false, retentionCutoffIso = null, bypassProcessedCache = false } = options;
+  const { suppressAlerts = false, retentionCutoffIso = null, bypassProcessedCache = false, fastBackfill = false } = options;
   let rowsAdded = 0;
   let dupsSkipped = 0;
   let filesChecked = 0;
@@ -1075,31 +1213,60 @@ async function scanAndIngestMountRoot(mountRoot, dateKeys, sourceBrand = null, o
     if (!dirExists) return;
     visitedDateDirs.add(resolvedDir);
 
-    const { groupedByWrench, filesChecked: dirFiles } = await readActiveDateDirectoryCycles({
-      activeDateDir: resolvedDir,
-      dateKeys,
-      catalogFolder,
-      ipHint,
-      preferredBrand: sourceBrand,
-      bypassProcessedCache
-    });
-
-    filesChecked += dirFiles;
-
-    for (const { wrench, cycles } of groupedByWrench.values()) {
-      toolFoldersFound++;
-      if (cycles.length === 0) continue;
-
-      const { inserted, skipped } = await insertCyclesToPostgres(wrench, cycles, {
-        suppressAlerts,
-        retentionCutoffIso
+    try {
+      const {
+        groupedByWrench,
+        pendingLineTrackers,
+        pendingProcessedFiles,
+        filesChecked: dirFiles
+      } = await readActiveDateDirectoryCycles({
+        activeDateDir: resolvedDir,
+        dateKeys,
+        catalogFolder,
+        ipHint,
+        preferredBrand: sourceBrand,
+        bypassProcessedCache
       });
-      rowsAdded += inserted;
-      dupsSkipped += skipped;
-      if (inserted > 0) {
-        console.log(`   -> [${wrench.wrench_id}] ${path.basename(resolvedDir)}: +${inserted} new cycles saved (${skipped} clubbed).`);
+
+      filesChecked += dirFiles;
+
+      for (const { wrench, cycles } of groupedByWrench.values()) {
+        toolFoldersFound++;
+        let dbFailed = false;
+
+        if (cycles.length > 0) {
+          const res = await insertCyclesToPostgres(wrench, cycles, {
+            suppressAlerts,
+            retentionCutoffIso
+          });
+          rowsAdded += res.inserted;
+          dupsSkipped += res.skipped;
+          dbFailed = Boolean(res.dbFailed);
+          if (res.inserted > 0) {
+            console.log(`   -> [${wrench.wrench_id}] ${path.basename(resolvedDir)}: +${res.inserted} new cycles saved (${res.skipped} clubbed).`);
+          }
+        }
+
+        // Only advance line/file trackers once DB insert completed cleanly
+        if (!dbFailed && !bypassProcessedCache) {
+          const toolLineMap = pendingLineTrackers.get(wrench.wrench_id);
+          if (toolLineMap) {
+            for (const [fp, lineNo] of toolLineMap.entries()) {
+              fileLineTracker.set(fp, lineNo);
+            }
+          }
+          const toolFileSet = pendingProcessedFiles.get(wrench.wrench_id);
+          if (toolFileSet) {
+            for (const fp of toolFileSet) {
+              processedIndividualFiles.add(fp);
+            }
+          }
+        }
+
+        if (!fastBackfill) await sleep(10);
       }
-      await sleep(50);
+    } catch (dirErr) {
+      console.warn(`⚠️ [Folder Pull Isolated Error] ${resolvedDir}: ${dirErr.message}`);
     }
   };
 
@@ -1199,34 +1366,65 @@ async function runCsvPullJob() {
   let totalToolFolders = 0;
 
   if (activeUryu || activeYokota) {
+    const yesterdayIso = addDaysIso(dateKeys.iso, -1);
+
+    // Pre-mark past dates already stored in PostgreSQL (< yesterday) so pm2 restarts never re-scan 90 days unnecessarily
+    const pgStatus = getPostgresStatus();
+    if (pgStatus.connected && pgStatus.tablesReady) {
+      try {
+        const existingDatesRes = await query(
+          `SELECT DISTINCT TO_CHAR(tightening_time::timestamptz, 'YYYY-MM-DD') AS cycle_date
+           FROM wrench_tightening_cycles
+           WHERE tightening_time >= $1::timestamptz;`,
+          [`${cutoffIso} 00:00:00`]
+        );
+        if (existingDatesRes && !existingDatesRes._fromFallback && existingDatesRes.rows) {
+          for (const row of existingDatesRes.rows) {
+            if (row.cycle_date && row.cycle_date < yesterdayIso) {
+              syncedHistoricalDates.add(row.cycle_date);
+            }
+          }
+        }
+      } catch (e) {}
+    }
+
     const syncDateOnMounts = async (dk, isHistorical = false) => {
       const scanOpts = {
         suppressAlerts: isHistorical,
         retentionCutoffIso: cutoffIso,
-        bypassProcessedCache: isHistorical
+        bypassProcessedCache: isHistorical,
+        fastBackfill: isHistorical
       };
       if (activeUryu) {
-        if (!isHistorical) console.log(`📂 [URYU Source Active]: ${activeUryu}`);
-        const resU = await scanAndIngestMountRoot(activeUryu, dk, 'URYU', scanOpts);
-        totalRowsAdded += resU.rowsAdded;
-        totalDuplicatesSkipped += resU.dupsSkipped;
-        totalFilesChecked += resU.filesChecked;
-        totalToolFolders += resU.toolFoldersFound;
+        try {
+          if (!isHistorical) console.log(`📂 [URYU Source Active]: ${activeUryu}`);
+          const resU = await scanAndIngestMountRoot(activeUryu, dk, 'URYU', scanOpts);
+          totalRowsAdded += resU.rowsAdded;
+          totalDuplicatesSkipped += resU.dupsSkipped;
+          totalFilesChecked += resU.filesChecked;
+          totalToolFolders += resU.toolFoldersFound;
+        } catch (errU) {
+          console.warn(`⚠️ [URYU Pull Isolated Error] ${dk.iso}: ${errU.message}`);
+        }
       }
       if (activeYokota) {
-        if (!isHistorical) console.log(`📂 [YOKOTA Source Active]: ${activeYokota}`);
-        const resY = await scanAndIngestMountRoot(activeYokota, dk, 'YOKOTA', scanOpts);
-        totalRowsAdded += resY.rowsAdded;
-        totalDuplicatesSkipped += resY.dupsSkipped;
-        totalFilesChecked += resY.filesChecked;
-        totalToolFolders += resY.toolFoldersFound;
+        try {
+          if (!isHistorical) console.log(`📂 [YOKOTA Source Active]: ${activeYokota}`);
+          const resY = await scanAndIngestMountRoot(activeYokota, dk, 'YOKOTA', scanOpts);
+          totalRowsAdded += resY.rowsAdded;
+          totalDuplicatesSkipped += resY.dupsSkipped;
+          totalFilesChecked += resY.filesChecked;
+          totalToolFolders += resY.toolFoldersFound;
+        } catch (errY) {
+          console.warn(`⚠️ [YOKOTA Pull Isolated Error] ${dk.iso}: ${errY.message}`);
+        }
       }
     };
 
     // Pass A: Live today's sync
     await syncDateOnMounts(dateKeys, false);
 
-    // Pass B: One-time backfill per past date folder within the last 3 months
+    // Pass B: One-time backfill per missing historical date folder within the last 3 months
     const historicalMap = new Map();
     if (activeUryu) {
       for (const dk of await discoverMountDateKeys(activeUryu, cutoffIso, dateKeys.iso)) {
@@ -1241,7 +1439,7 @@ async function runCsvPullJob() {
 
     const pendingHistoricalDates = Array.from(historicalMap.values()).sort((a, b) => b.iso.localeCompare(a.iso));
     if (pendingHistoricalDates.length > 0) {
-      console.log(`📚 [Historical Backfill] Found ${pendingHistoricalDates.length} prior date folder(s) within 3-month window (${cutoffIso}..${dateKeys.iso}).`);
+      console.log(`📚 [Historical Backfill] Syncing ${pendingHistoricalDates.length} un-cached prior date folder(s) within 3-month window (${cutoffIso}..${dateKeys.iso}).`);
       for (const histDk of pendingHistoricalDates) {
         await syncDateOnMounts(histDk, true);
         syncedHistoricalDates.add(histDk.iso);
@@ -1386,6 +1584,7 @@ async function getFolderTelemetryDirect(folderNumber, targetDateInput = null, by
   const targetDate = parseTargetDateInput(targetDateInput);
   const dateKeys = getDateKeys(targetDate);
   const cacheKey = `${folderNumber}_${dateKeys.compact}`;
+  const todayIso = getDateKeys().iso;
 
   if (!bypassCache && folderApiCache.has(cacheKey)) {
     return {
@@ -1393,6 +1592,17 @@ async function getFolderTelemetryDirect(folderNumber, targetDateInput = null, by
       folder: folderNumber,
       date: dateKeys.compact,
       ...folderApiCache.get(cacheKey)
+    };
+  }
+
+  // Skip repeat SMB directory walks on known empty/holiday past dates for 5 minutes
+  const emptyExpiry = emptyDirectFolderCache.get(cacheKey);
+  if (dateKeys.iso < todayIso && emptyExpiry && Date.now() < emptyExpiry) {
+    return {
+      success: false,
+      cachedEmpty: true,
+      message: `No data folder '${folderNumber}' for ${dateKeys.compact}.`,
+      records: []
     };
   }
 
@@ -1413,6 +1623,9 @@ async function getFolderTelemetryDirect(folderNumber, targetDateInput = null, by
 
   const directMatch = await findDirectFolderDirectory(mountRoots, folderNumber, dateKeys);
   if (!directMatch) {
+    if (dateKeys.iso < todayIso) {
+      emptyDirectFolderCache.set(cacheKey, Date.now() + 5 * 60 * 1000);
+    }
     return {
       success: false,
       message: `Folder '${folderNumber}' not found for date ${dateKeys.compact} in mount points.`,
@@ -1436,6 +1649,10 @@ async function getFolderTelemetryDirect(folderNumber, targetDateInput = null, by
   const firstGroup = Array.from(groupedByWrench.values())[0];
   const wrench = firstGroup?.wrench || resolveWrench(directMatch.folderNumber, null, '', directMatch.brand);
   const records = firstGroup?.cycles || [];
+
+  if (records.length === 0 && dateKeys.iso < todayIso) {
+    emptyDirectFolderCache.set(cacheKey, Date.now() + 5 * 60 * 1000);
+  }
 
   const result = {
     success: true,

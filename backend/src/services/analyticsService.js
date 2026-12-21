@@ -17,76 +17,76 @@ function calculateWrenchAnalytics(records, thresholdMax, thresholdMin = 4) {
       thresholdMin,
       chartData: [],
       dailyAverages: [],
-      thresholdBreaches: [],
       breachCount: 0,
       status: 'NORMAL'
     };
   }
 
-  const pulseValues = records.map(r => r.pulse_count || 0);
-  const torqueValues = records.map(r => r.torque || 0);
-  const durationValues = records.map(r => r.tightening_time || 0);
-
   const totalCount = records.length;
-  const sumPulse = pulseValues.reduce((a, b) => a + b, 0);
-  const averagePulse = Number((sumPulse / totalCount).toFixed(1));
-  const minPulse = Math.min(...pulseValues);
-  const maxPulse = Math.max(...pulseValues);
-  const lastPulse = pulseValues[pulseValues.length - 1];
+  let sumPulse = 0;
+  let minPulse = Infinity;
+  let maxPulse = -Infinity;
+  let sumTorque = 0;
+  let sumDuration = 0;
+  let okCount = 0;
+  let breachCount = 0;
+  const dailyBuckets = {};
+  const chartData = new Array(totalCount);
 
-  const averageTorque = Number((torqueValues.reduce((a, b) => a + b, 0) / totalCount).toFixed(2));
-  const averageDuration = Number((durationValues.reduce((a, b) => a + b, 0) / totalCount).toFixed(2));
+  for (let idx = 0; idx < totalCount; idx++) {
+    const rec = records[idx];
+    const pulse = rec.pulse_count || 0;
+    const torque = rec.torque || 0;
+    const duration = rec.tightening_time || 0;
 
-  // OK vs NG Judgement
-  const okCount = records.filter(r => r.judgement === 'OK').length;
-  const ngCount = totalCount - okCount;
-  const okPercentage = Number(((okCount / totalCount) * 100).toFixed(1));
-  const ngPercentage = Number(((ngCount / totalCount) * 100).toFixed(1));
+    sumPulse += pulse;
+    if (pulse < minPulse) minPulse = pulse;
+    if (pulse > maxPulse) maxPulse = pulse;
+    sumTorque += torque;
+    sumDuration += duration;
+    if (rec.judgement === 'OK') okCount++;
 
-  // 5-Point Moving Average & Time-Series Chart Data
-  const chartData = records.map((rec, idx) => {
-    const windowStart = Math.max(0, idx - 4);
-    const windowSlice = pulseValues.slice(windowStart, idx + 1);
-    const movingAvg = Number((windowSlice.reduce((a, b) => a + b, 0) / windowSlice.length).toFixed(1));
-    const isBreach = rec.pulse_count > thresholdMax || rec.pulse_count < thresholdMin;
+    const isBreach = pulse > thresholdMax || pulse < thresholdMin;
+    if (isBreach) breachCount++;
 
     const ts = String(rec.timestamp || '');
     const [datePart, timePart] = ts.includes(' ') ? ts.split(' ') : ['', ts];
     const dateTimeLabel = datePart ? `${datePart.slice(5)} ${timePart}` : timePart;
 
-    return {
+    chartData[idx] = {
       index: idx + 1,
-      record_key: rec.record_key,
       timestamp: ts,
       date: datePart,
       time: timePart,
       date_time_label: dateTimeLabel,
       engine_number: rec.engine_number,
-      work_no: rec.work_no,
-      pulse_count: rec.pulse_count,
-      moving_average: movingAvg,
-      threshold: thresholdMax,
-      lower_threshold: thresholdMin,
-      torque: rec.torque,
+      pulse_count: pulse,
+      torque,
       angle: rec.angle,
-      tightening_time: rec.tightening_time,
+      tightening_time: duration,
       judgement: rec.judgement,
       is_breach: isBreach
     };
-  });
 
-  // Calculate Daily Averages with Operations Count (Section 2.5 Requirement C)
-  const dailyBuckets = {};
-  records.forEach(rec => {
-    const dateKey = rec.timestamp.includes(' ') ? rec.timestamp.split(' ')[0] : 'Today';
-    if (!dailyBuckets[dateKey]) {
-      dailyBuckets[dateKey] = { date: dateKey, totalPulses: 0, count: 0, okCount: 0, ngCount: 0 };
+    const dateKey = datePart || 'Today';
+    let b = dailyBuckets[dateKey];
+    if (!b) {
+      b = { date: dateKey, totalPulses: 0, count: 0, okCount: 0, ngCount: 0 };
+      dailyBuckets[dateKey] = b;
     }
-    dailyBuckets[dateKey].totalPulses += rec.pulse_count;
-    dailyBuckets[dateKey].count += 1;
-    if (rec.judgement === 'OK') dailyBuckets[dateKey].okCount += 1;
-    else dailyBuckets[dateKey].ngCount += 1;
-  });
+    b.totalPulses += pulse;
+    b.count += 1;
+    if (rec.judgement === 'OK') b.okCount += 1;
+    else b.ngCount += 1;
+  }
+
+  const averagePulse = Number((sumPulse / totalCount).toFixed(1));
+  const lastPulse = records[totalCount - 1].pulse_count || 0;
+  const averageTorque = Number((sumTorque / totalCount).toFixed(2));
+  const averageDuration = Number((sumDuration / totalCount).toFixed(2));
+  const ngCount = totalCount - okCount;
+  const okPercentage = Number(((okCount / totalCount) * 100).toFixed(1));
+  const ngPercentage = Number(((ngCount / totalCount) * 100).toFixed(1));
 
   const dailyAverages = Object.values(dailyBuckets).map(b => ({
     date: b.date,
@@ -95,10 +95,6 @@ function calculateWrenchAnalytics(records, thresholdMax, thresholdMin = 4) {
     ok_count: b.okCount,
     ng_count: b.ngCount
   }));
-
-  // Identify Threshold Breaches
-  const thresholdBreaches = chartData.filter(d => d.is_breach);
-  const breachCount = thresholdBreaches.length;
 
   let status = 'NORMAL';
   if (breachCount > 0 || lastPulse > thresholdMax || lastPulse < thresholdMin) {
@@ -124,7 +120,6 @@ function calculateWrenchAnalytics(records, thresholdMax, thresholdMin = 4) {
     warningThreshold: Math.max(1, thresholdMax - 3),
     chartData,
     dailyAverages,
-    thresholdBreaches,
     breachCount,
     status
   };

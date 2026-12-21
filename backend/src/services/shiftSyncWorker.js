@@ -163,8 +163,11 @@ function startDynamicSyncScheduler() {
 
       const windowKey = `${todayStr}_${win.id}`;
       if (isTimeInWindow(win.startTime, win.endTime, now) && !completedWindowsToday.has(windowKey)) {
-        completedWindowsToday.add(windowKey);
-        await runSyncPass(`${win.name} (${win.startTime} - ${win.endTime})`);
+        const res = await runSyncPass(`${win.name} (${win.startTime} - ${win.endTime})`);
+        // Only mark the window complete if a sync pass actually executed (avoid skipping on startup lock)
+        if (!res || res.message !== 'A sync pass is already currently running') {
+          completedWindowsToday.add(windowKey);
+        }
         break;
       }
     }
