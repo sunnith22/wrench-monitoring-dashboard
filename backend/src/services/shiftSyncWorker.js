@@ -10,7 +10,7 @@ const { getSystemDateKeys } = require('../utils/dateUtils');
 const SYNC_INTERVAL_MINUTES = parseInt(process.env.SYNC_INTERVAL_MINUTES || '5', 10);
 const SYNC_INTERVAL_MS = SYNC_INTERVAL_MINUTES * 60 * 1000;
 
-const SYNC_LOCK_TIMEOUT_MS = parseInt(process.env.SYNC_LOCK_TIMEOUT_MS || '180000', 10);
+const SYNC_LOCK_TIMEOUT_MS = parseInt(process.env.SYNC_LOCK_TIMEOUT_MS || '480000', 10);
 
 let isSyncRunning = false;
 let syncStartedAtMs = 0;
