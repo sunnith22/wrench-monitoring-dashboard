@@ -1134,6 +1134,23 @@ function parseMountDateDirName(dirName) {
 }
 
 /**
+ * Generates inclusive array of system dateKey objects from startIso to endIso (YYYY-MM-DD).
+ */
+function buildDateKeysRange(startIso, endIso) {
+  const result = [];
+  if (!startIso || !endIso || startIso > endIso) return result;
+  let cur = startIso;
+  let guard = 0;
+  while (cur <= endIso && guard < 120) {
+    const [y, m, d] = cur.split('-').map(Number);
+    result.push(getDateKeys(new Date(y, m - 1, d)));
+    cur = addDaysIso(cur, 1);
+    guard++;
+  }
+  return result;
+}
+
+/**
  * Discovers distinct date folders present under a mount root within [cutoffIso .. maxIso].
  */
 async function discoverMountDateKeys(mountRoot, cutoffIso, maxIso) {
@@ -1370,25 +1387,29 @@ async function runCsvPullJob(options = {}) {
   if (activeUryu || activeYokota) {
     const yesterdayIso = addDaysIso(dateKeys.iso, -1);
 
-    // Pre-mark past dates already stored in PostgreSQL (< yesterday) so pm2 restarts never re-scan 90 days unnecessarily
+    // Check the latest date already stored in PostgreSQL BEFORE Pass A inserts today's rows.
+    // Rule: if DB latest stored date is e.g. 2026-12-17, skip <= 2026-12-17 and start pulling from 2026-12-18.
+    let latestStoredIso = null;
     const pgStatus = getPostgresStatus();
     if (pgStatus.connected && pgStatus.tablesReady) {
       try {
         const t = getSqlTimeHelpers();
-        const existingDatesRes = await query(
-          `SELECT DISTINCT ${t.dateExpr('tightening_time')} AS cycle_date
-           FROM wrench_tightening_cycles
-           WHERE tightening_time >= $1${t.paramCast};`,
-          [`${cutoffIso} 00:00:00`]
+        const latestRes = await query(
+          `SELECT ${t.maxTsExpr} AS latest_ts FROM wrench_tightening_cycles;`
         );
-        if (existingDatesRes && !existingDatesRes._fromFallback && existingDatesRes.rows) {
-          for (const row of existingDatesRes.rows) {
-            if (row.cycle_date && row.cycle_date < yesterdayIso) {
-              syncedHistoricalDates.add(row.cycle_date);
-            }
-          }
+        if (latestRes && !latestRes._fromFallback && latestRes.rows?.[0]?.latest_ts) {
+          latestStoredIso = extractDateIso(latestRes.rows[0].latest_ts);
         }
       } catch (e) {}
+    }
+
+    if (!latestStoredIso && localFallbackCycles.length > 0) {
+      for (const row of localFallbackCycles) {
+        const d = extractDateIso(row.tightening_time);
+        if (d && (!latestStoredIso || d > latestStoredIso)) {
+          latestStoredIso = d;
+        }
+      }
     }
 
     const syncDateOnMounts = async (dk, isHistorical = false) => {
@@ -1427,24 +1448,43 @@ async function runCsvPullJob(options = {}) {
     // Pass A: Live today's sync
     await syncDateOnMounts(dateKeys, false);
 
-    // Pass B: One-time backfill per missing historical date folder within the last 3 months
+    // Pass B: Incremental catch-up strictly AFTER the latest date already stored in DB
+    // (e.g., if DB latest is 17th and today is 21st -> skip <= 17th, pull 18th, 19th, 20th only).
     // Skipped on manual "Trigger Sync Now" (`todayOnly: true`) so live sync returns quickly.
     if (!todayOnly) {
-      const historicalMap = new Map();
-      if (activeUryu) {
-        for (const dk of await discoverMountDateKeys(activeUryu, cutoffIso, dateKeys.iso)) {
-          if (dk.iso < dateKeys.iso && !syncedHistoricalDates.has(dk.iso)) historicalMap.set(dk.iso, dk);
+      let pendingHistoricalDates = [];
+
+      if (latestStoredIso) {
+        const nextDayIso = addDaysIso(latestStoredIso, 1);
+        const resumeStartIso = nextDayIso > cutoffIso ? nextDayIso : cutoffIso;
+        if (resumeStartIso <= yesterdayIso) {
+          pendingHistoricalDates = buildDateKeysRange(resumeStartIso, yesterdayIso)
+            .filter(dk => !syncedHistoricalDates.has(dk.iso));
+          console.log(`📌 [Incremental Resume] DB latest date: ${latestStoredIso} — skipping <= ${latestStoredIso}, checking ${resumeStartIso}..${yesterdayIso} (+ today ${dateKeys.iso}).`);
+        } else {
+          console.log(`📌 [Incremental Resume] DB latest date: ${latestStoredIso} — up to date (today ${dateKeys.iso} only).`);
         }
-      }
-      if (activeYokota) {
-        for (const dk of await discoverMountDateKeys(activeYokota, cutoffIso, dateKeys.iso)) {
-          if (dk.iso < dateKeys.iso && !syncedHistoricalDates.has(dk.iso)) historicalMap.set(dk.iso, dk);
+      } else {
+        // Brand-new empty DB only: discover available date folders in the 3-month window
+        const historicalMap = new Map();
+        if (activeUryu) {
+          for (const dk of await discoverMountDateKeys(activeUryu, cutoffIso, yesterdayIso)) {
+            if (!syncedHistoricalDates.has(dk.iso)) historicalMap.set(dk.iso, dk);
+          }
+        }
+        if (activeYokota) {
+          for (const dk of await discoverMountDateKeys(activeYokota, cutoffIso, yesterdayIso)) {
+            if (!syncedHistoricalDates.has(dk.iso)) historicalMap.set(dk.iso, dk);
+          }
+        }
+        pendingHistoricalDates = Array.from(historicalMap.values()).sort((a, b) => a.iso.localeCompare(b.iso));
+        if (pendingHistoricalDates.length > 0) {
+          console.log(`📚 [Initial Backfill] Empty DB — syncing ${pendingHistoricalDates.length} date folder(s) within 3-month window (${cutoffIso}..${yesterdayIso}).`);
         }
       }
 
-      const pendingHistoricalDates = Array.from(historicalMap.values()).sort((a, b) => b.iso.localeCompare(a.iso));
       if (pendingHistoricalDates.length > 0) {
-        console.log(`📚 [Historical Backfill] Syncing ${pendingHistoricalDates.length} un-cached prior date folder(s) within 3-month window (${cutoffIso}..${dateKeys.iso}).`);
+        console.log(`📚 [Catch-Up Sync] Pulling ${pendingHistoricalDates.length} date(s): ${pendingHistoricalDates.map(d => d.iso).join(', ')}`);
         for (const histDk of pendingHistoricalDates) {
           await syncDateOnMounts(histDk, true);
           syncedHistoricalDates.add(histDk.iso);
