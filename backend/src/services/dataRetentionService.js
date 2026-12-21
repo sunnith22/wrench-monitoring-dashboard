@@ -1,4 +1,4 @@
-const { query, localFallbackCycles, localFallbackSyncLogs, getPostgresStatus, bumpDataVersion } = require('../config/postgresDB');
+const { query, localFallbackCycles, localFallbackSyncLogs, getPostgresStatus, getSqlTimeHelpers, bumpDataVersion } = require('../config/postgresDB');
 const { getSystemDateKeys, extractDateIso } = require('../utils/dateUtils');
 
 const DEFAULT_RETENTION_MONTHS = parseInt(process.env.DATA_RETENTION_MONTHS || '3', 10) || 3;
@@ -54,9 +54,10 @@ async function pruneExpiredTelemetry(months = DEFAULT_RETENTION_MONTHS, referenc
 
   if (pgStatus.connected && pgStatus.tablesReady) {
     try {
+      const t = getSqlTimeHelpers();
       const delCycles = await query(
         `DELETE FROM wrench_tightening_cycles
-         WHERE tightening_time < $1::timestamptz;`,
+         WHERE tightening_time < $1${t.paramCast};`,
         [cutoffTimestamp]
       );
       pgCyclesDeleted = delCycles?.rowCount || 0;

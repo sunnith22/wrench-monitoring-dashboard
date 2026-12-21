@@ -12,6 +12,59 @@ let isConnected = false;
 let isTablesReady = false;
 let connectionError = null;
 let telemetryVersion = 1;
+let tighteningTimeType = 'varchar';
+let receptionTimeType = 'varchar';
+const loggedSqlErrors = new Map();
+
+function logSqlErrorThrottled(err) {
+  const key = `${err.code || 'ERR'}:${err.message}`;
+  const now = Date.now();
+  const last = loggedSqlErrors.get(key) || 0;
+  if (now - last > 30000) {
+    loggedSqlErrors.set(key, now);
+    console.error(`❌ [PostgreSQL Query Error] (${err.code || 'UNKNOWN'}): ${err.message}`);
+  }
+}
+
+async function detectColumnTypes(client) {
+  try {
+    const colRes = await client.query(`
+      SELECT column_name, data_type
+      FROM information_schema.columns
+      WHERE table_schema = 'public'
+        AND table_name = 'wrench_tightening_cycles'
+        AND column_name IN ('tightening_time', 'reception_time');
+    `);
+    for (const row of (colRes.rows || [])) {
+      const dt = String(row.data_type || '').toLowerCase();
+      const kind = dt.includes('timestamp') ? 'timestamp' : 'varchar';
+      if (row.column_name === 'tightening_time') tighteningTimeType = kind;
+      if (row.column_name === 'reception_time') receptionTimeType = kind;
+    }
+    console.log(`ℹ️ [PostgreSQL] Schema column types detected: tightening_time=${tighteningTimeType}, reception_time=${receptionTimeType}`);
+  } catch (err) {
+    console.warn(`⚠️ [PostgreSQL] Could not detect column types (${err.message}); defaulting to tightening_time=${tighteningTimeType}.`);
+  }
+}
+
+function getSqlTimeHelpers() {
+  const isTs = tighteningTimeType === 'timestamp';
+  const isRecTs = receptionTimeType === 'timestamp';
+  return {
+    isTimestamp: isTs,
+    isReceptionTimestamp: isRecTs,
+    selectTs: (col = 'tightening_time') =>
+      isTs ? `TO_CHAR(${col}, 'YYYY-MM-DD HH24:MI:SS')` : col,
+    selectReceptionTs: (col = 'reception_time') =>
+      isRecTs ? `TO_CHAR(${col}, 'YYYY-MM-DD HH24:MI:SS')` : col,
+    dateExpr: (col = 'tightening_time') =>
+      isTs ? `TO_CHAR(${col}, 'YYYY-MM-DD')` : `LEFT(${col}, 10)`,
+    paramCast: isTs ? '::timestamptz' : '',
+    arrayCast: isTs ? '::timestamptz[]' : '::varchar[]',
+    receptionArrayCast: isRecTs ? '::timestamptz[]' : '::varchar[]',
+    maxTsExpr: isTs ? `TO_CHAR(MAX(tightening_time), 'YYYY-MM-DD HH24:MI:SS')` : `MAX(tightening_time)`
+  };
+}
 
 // Local In-Memory Resilient Store (active if plant network 10.82.126.44 is unreachable or tables missing)
 const localFallbackCycles = [];
@@ -115,9 +168,12 @@ try {
     connectionError = null;
     console.log(`✅ [PostgreSQL] Connected to ${POSTGRES_DB} at ${POSTGRES_HOST}:${POSTGRES_PORT}`);
 
-    // Ensure tables exist
+    // Ensure tables exist and detect actual column types (VARCHAR vs TIMESTAMPTZ)
     try {
       isTablesReady = await ensureSchema(client);
+      if (isTablesReady) {
+        await detectColumnTypes(client);
+      }
     } catch (chkErr) {
       isTablesReady = false;
     } finally {
@@ -155,11 +211,12 @@ async function query(text, params = []) {
       }
       return res;
     } catch (err) {
-      // If table missing error occurred (42P01), disable tablesReady flag
-      if (err.code === '42P01' || err.message.includes('does not exist')) {
+      // Only disable tablesReady on actual undefined_table (42P01), NOT function/operator errors
+      if (err.code === '42P01') {
         isTablesReady = false;
       }
-      // Silently fall back to cached memory store
+      logSqlErrorThrottled(err);
+      // Fall back to cached memory store
     }
   }
 
@@ -269,6 +326,7 @@ function getPostgresStatus() {
     user: POSTGRES_USER,
     error: connectionError,
     inMemoryRecords: localFallbackCycles.length,
+    columnTypes: { tightening_time: tighteningTimeType, reception_time: receptionTimeType },
     activeSource: isTablesReady ? `PostgreSQL (${POSTGRES_DB})` : 'High-Performance Local Store'
   };
 }
@@ -277,6 +335,7 @@ module.exports = {
   pool,
   query,
   getPostgresStatus,
+  getSqlTimeHelpers,
   setConnected,
   setTablesReady,
   bumpDataVersion,

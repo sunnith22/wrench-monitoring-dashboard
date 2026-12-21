@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { ALL_WRENCH_ASSETS, ASSEMBLIES_METADATA } = require('../data/wrenchCatalog');
-const { localFallbackCycles, getPostgresStatus, query } = require('../config/postgresDB');
+const { localFallbackCycles, getPostgresStatus, getSqlTimeHelpers, query } = require('../config/postgresDB');
 const { getSystemDateKeys, extractDateIso, formatLocalTimestamp, addDaysIso } = require('../utils/dateUtils');
 const { getToolThresholdDetails, getLatestToolChangeMap } = require('../services/configService');
 
@@ -34,25 +34,26 @@ router.get('/', async (req, res) => {
 
   if (isPgLive) {
     try {
+      const t = getSqlTimeHelpers();
       const [sqlRes, latestRes] = await Promise.all([
         query(
           `SELECT
              wrench_id,
              station,
              folder,
-             TO_CHAR(tightening_time, 'YYYY-MM-DD HH24:MI:SS') AS tightening_time,
+             ${t.selectTs('tightening_time')} AS tightening_time,
              cycle_counter,
              pulse_count,
              torque_status,
              pulse_status
            FROM wrench_tightening_cycles
-           WHERE tightening_time >= $1::timestamptz
-             AND tightening_time < $2::timestamptz
+           WHERE tightening_time >= $1${t.paramCast}
+             AND tightening_time < $2${t.paramCast}
            ORDER BY tightening_time ASC, cycle_counter ASC;`,
           [`${todayIso} 00:00:00`, `${tomorrowIso} 00:00:00`]
         ),
         query(
-          `SELECT TO_CHAR(MAX(tightening_time), 'YYYY-MM-DD HH24:MI:SS') AS latest_ts
+          `SELECT ${t.maxTsExpr} AS latest_ts
            FROM wrench_tightening_cycles;`
         )
       ]);
@@ -62,7 +63,7 @@ router.get('/', async (req, res) => {
         dataFeedHealth = 'Local Store Fallback';
       }
       if (latestRes && !latestRes._fromFallback && latestRes.rows?.[0]?.latest_ts) {
-        latestDbTimestamp = latestRes.rows[0].latest_ts;
+        latestDbTimestamp = formatLocalTimestamp(latestRes.rows[0].latest_ts);
       }
     } catch (err) {
       dataFeedHealth = 'Local Store Fallback';

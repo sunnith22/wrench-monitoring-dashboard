@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { query, localFallbackCycles, getPostgresStatus, getDataVersion } = require('../config/postgresDB');
+const { query, localFallbackCycles, getPostgresStatus, getSqlTimeHelpers, getDataVersion } = require('../config/postgresDB');
 const {
   getSystemDateKeys,
   extractDateIso,
@@ -103,9 +103,10 @@ async function getRealAccumulatedPulsesMap() {
         }
       }
 
+      const t = getSqlTimeHelpers();
       const sqlRes = await query(
         `WITH tc AS (
-           SELECT * FROM UNNEST($1::varchar[], $2::timestamptz[]) AS t(wrench_id, change_time)
+           SELECT * FROM UNNEST($1::varchar[], $2${t.arrayCast}) AS t(wrench_id, change_time)
          )
          SELECT c.wrench_id, COALESCE(SUM(c.pulse_count), 0)::bigint AS total_pulses
          FROM wrench_tightening_cycles c
@@ -164,13 +165,16 @@ function compareByTimeDesc(a, b) {
   return compareByTimeAsc(b, a);
 }
 
-const CYCLE_SELECT_COLS = `
+function getCycleSelectCols() {
+  const t = getSqlTimeHelpers();
+  return `
   wrench_id, tool_name, station, folder, engine_no,
-  TO_CHAR(tightening_time, 'YYYY-MM-DD HH24:MI:SS') AS tightening_time,
-  TO_CHAR(reception_time, 'YYYY-MM-DD HH24:MI:SS') AS reception_time,
+  ${t.selectTs('tightening_time')} AS tightening_time,
+  ${t.selectReceptionTs('reception_time')} AS reception_time,
   torque_val, torque_status,
   angle_val, pulse_count, pulse_status, cycle_counter
 `;
+}
 
 /**
  * Fetch tightening data for a given wrench asset within the 3-month retention window.
@@ -186,21 +190,23 @@ async function fetchWrenchOperations(wrenchAsset, dateStr = 'ALL') {
 
   if (isPgLive) {
     try {
+      const t = getSqlTimeHelpers();
+      const selectCols = getCycleSelectCols();
       const sqlRes = allDates
         ? await query(
-            `SELECT ${CYCLE_SELECT_COLS}
+            `SELECT ${selectCols}
              FROM wrench_tightening_cycles
              WHERE wrench_id = $1
-               AND tightening_time >= $2::timestamptz
+               AND tightening_time >= $2${t.paramCast}
              ORDER BY tightening_time ASC, cycle_counter ASC`,
             [wrenchAsset.wrench_id, `${cutoffIso} 00:00:00`]
           )
         : await query(
-            `SELECT ${CYCLE_SELECT_COLS}
+            `SELECT ${selectCols}
              FROM wrench_tightening_cycles
              WHERE wrench_id = $1
-               AND tightening_time >= $2::timestamptz
-               AND tightening_time < $3::timestamptz
+               AND tightening_time >= $2${t.paramCast}
+               AND tightening_time < $3${t.paramCast}
              ORDER BY tightening_time ASC, cycle_counter ASC`,
             [wrenchAsset.wrench_id, `${targetDate} 00:00:00`, `${nextDate} 00:00:00`]
           );
@@ -213,19 +219,19 @@ async function fetchWrenchOperations(wrenchAsset, dateStr = 'ALL') {
         // Legacy fallback by (station, folder) only when wrench_id yielded 0 rows
         const sfRes = allDates
           ? await query(
-              `SELECT ${CYCLE_SELECT_COLS}
+              `SELECT ${selectCols}
                FROM wrench_tightening_cycles
                WHERE station = $1 AND folder = $2
-                 AND tightening_time >= $3::timestamptz
+                 AND tightening_time >= $3${t.paramCast}
                ORDER BY tightening_time ASC, cycle_counter ASC`,
               [wrenchAsset.station, wrenchAsset.folder, `${cutoffIso} 00:00:00`]
             )
           : await query(
-              `SELECT ${CYCLE_SELECT_COLS}
+              `SELECT ${selectCols}
                FROM wrench_tightening_cycles
                WHERE station = $1 AND folder = $2
-                 AND tightening_time >= $3::timestamptz
-                 AND tightening_time < $4::timestamptz
+                 AND tightening_time >= $3${t.paramCast}
+                 AND tightening_time < $4${t.paramCast}
                ORDER BY tightening_time ASC, cycle_counter ASC`,
               [wrenchAsset.station, wrenchAsset.folder, `${targetDate} 00:00:00`, `${nextDate} 00:00:00`]
             );
@@ -281,19 +287,20 @@ async function getAvailableStoredDates(wrenchAsset = null) {
 
   if (isPgLive) {
     try {
+      const t = getSqlTimeHelpers();
       const sqlRes = wrenchAsset
         ? await query(
-            `SELECT DISTINCT TO_CHAR(tightening_time::timestamptz, 'YYYY-MM-DD') AS cycle_date
+            `SELECT DISTINCT ${t.dateExpr('tightening_time')} AS cycle_date
              FROM wrench_tightening_cycles
              WHERE wrench_id = $1
-               AND tightening_time >= $2::timestamptz
+               AND tightening_time >= $2${t.paramCast}
              ORDER BY cycle_date DESC;`,
             [wrenchAsset.wrench_id, `${cutoffIso} 00:00:00`]
           )
         : await query(
-            `SELECT DISTINCT TO_CHAR(tightening_time::timestamptz, 'YYYY-MM-DD') AS cycle_date
+            `SELECT DISTINCT ${t.dateExpr('tightening_time')} AS cycle_date
              FROM wrench_tightening_cycles
-             WHERE tightening_time >= $1::timestamptz
+             WHERE tightening_time >= $1${t.paramCast}
              ORDER BY cycle_date DESC;`,
             [`${cutoffIso} 00:00:00`]
           );
@@ -356,17 +363,19 @@ async function fetchPaginatedOperations({
 
   if (isPgLive) {
     try {
+      const t = getSqlTimeHelpers();
+      const selectCols = getCycleSelectCols();
       const clauses = [];
       const params = [];
 
       if (allDates) {
         params.push(`${cutoffIso} 00:00:00`);
-        clauses.push(`tightening_time >= $${params.length}::timestamptz`);
+        clauses.push(`tightening_time >= $${params.length}${t.paramCast}`);
       } else {
         params.push(`${targetDate} 00:00:00`);
-        clauses.push(`tightening_time >= $${params.length}::timestamptz`);
+        clauses.push(`tightening_time >= $${params.length}${t.paramCast}`);
         params.push(`${nextDate} 00:00:00`);
-        clauses.push(`tightening_time < $${params.length}::timestamptz`);
+        clauses.push(`tightening_time < $${params.length}${t.paramCast}`);
       }
 
       if (filterByWrenchList) {
@@ -396,7 +405,7 @@ async function fetchPaginatedOperations({
 
         const dataParams = [...params, limitNum, offset];
         const dataRes = await query(
-          `SELECT ${CYCLE_SELECT_COLS}
+          `SELECT ${selectCols}
            FROM wrench_tightening_cycles
            WHERE ${whereSql}
            ORDER BY tightening_time DESC, cycle_counter DESC
@@ -453,17 +462,19 @@ async function fetchAllOperationsForDate(dateStr = 'ALL', targetWrenches = [], f
 
   if (pgStatus.connected && pgStatus.tablesReady) {
     try {
+      const t = getSqlTimeHelpers();
+      const selectCols = getCycleSelectCols();
       const sqlRes = allDates
         ? await query(
-            `SELECT ${CYCLE_SELECT_COLS} FROM wrench_tightening_cycles
-             WHERE tightening_time >= $1::timestamptz
+            `SELECT ${selectCols} FROM wrench_tightening_cycles
+             WHERE tightening_time >= $1${t.paramCast}
              ORDER BY tightening_time DESC, cycle_counter DESC`,
             [`${cutoffIso} 00:00:00`]
           )
         : await query(
-            `SELECT ${CYCLE_SELECT_COLS} FROM wrench_tightening_cycles
-             WHERE tightening_time >= $1::timestamptz
-               AND tightening_time < $2::timestamptz
+            `SELECT ${selectCols} FROM wrench_tightening_cycles
+             WHERE tightening_time >= $1${t.paramCast}
+               AND tightening_time < $2${t.paramCast}
              ORDER BY tightening_time DESC, cycle_counter DESC`,
             [`${targetDate} 00:00:00`, `${nextDate} 00:00:00`]
           );

@@ -34,7 +34,7 @@ const fsp = require('fs').promises;
 const path = require('path');
 const readline = require('readline');
 const { ALL_WRENCH_ASSETS, registerAutoDiscoveredWrench } = require('../data/wrenchCatalog');
-const { query, localFallbackCycles, getPostgresStatus, bumpDataVersion } = require('../config/postgresDB');
+const { query, localFallbackCycles, getPostgresStatus, getSqlTimeHelpers, bumpDataVersion } = require('../config/postgresDB');
 const {
   getToolThreshold,
   getToolLowerThreshold,
@@ -714,6 +714,7 @@ async function insertCyclesToPostgres(wrench, cycles, options = {}) {
 
     if (isPgLive) {
       try {
+        const t = getSqlTimeHelpers();
         const sqlRes = await query(
           `INSERT INTO wrench_tightening_cycles (
             wrench_id, tool_name, station, folder, line, engine_no,
@@ -727,8 +728,8 @@ async function insertCyclesToPostgres(wrench, cycles, options = {}) {
             $4::varchar[],
             $5::varchar[],
             $6::varchar[],
-            $7::timestamptz[],
-            $8::timestamptz[],
+            $7${t.arrayCast},
+            $8${t.receptionArrayCast},
             $9::numeric[],
             $10::varchar[],
             $11::numeric[],
@@ -738,7 +739,7 @@ async function insertCyclesToPostgres(wrench, cycles, options = {}) {
             $15::int8[]
           )
           ON CONFLICT (wrench_id, tightening_time, cycle_counter) DO NOTHING
-          RETURNING TO_CHAR(tightening_time, 'YYYY-MM-DD HH24:MI:SS') AS ts_str, cycle_counter;`,
+          RETURNING ${t.selectTs('tightening_time')} AS ts_str, cycle_counter;`,
           [
             chunk.map(() => wrench.wrench_id),
             chunk.map(() => wrench.tool_name),
@@ -1373,10 +1374,11 @@ async function runCsvPullJob(options = {}) {
     const pgStatus = getPostgresStatus();
     if (pgStatus.connected && pgStatus.tablesReady) {
       try {
+        const t = getSqlTimeHelpers();
         const existingDatesRes = await query(
-          `SELECT DISTINCT TO_CHAR(tightening_time::timestamptz, 'YYYY-MM-DD') AS cycle_date
+          `SELECT DISTINCT ${t.dateExpr('tightening_time')} AS cycle_date
            FROM wrench_tightening_cycles
-           WHERE tightening_time >= $1::timestamptz;`,
+           WHERE tightening_time >= $1${t.paramCast};`,
           [`${cutoffIso} 00:00:00`]
         );
         if (existingDatesRes && !existingDatesRes._fromFallback && existingDatesRes.rows) {

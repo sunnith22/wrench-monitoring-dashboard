@@ -3,7 +3,7 @@ const router = express.Router();
 const { ALL_WRENCH_ASSETS } = require('../data/wrenchCatalog');
 const { fetchWrenchOperations } = require('../services/dataIngestionService');
 const { getToolThreshold } = require('../services/configService');
-const { localFallbackCycles, query, getPostgresStatus } = require('../config/postgresDB');
+const { localFallbackCycles, query, getPostgresStatus, getSqlTimeHelpers } = require('../config/postgresDB');
 const { getSystemDateKeys, extractDateIso } = require('../utils/dateUtils');
 const { getRetentionCutoffKeys } = require('../services/dataRetentionService');
 
@@ -26,9 +26,11 @@ async function buildRealDailyPulseTrend(wrench, daysCount = 8) {
   const pgStatus = getPostgresStatus();
   if (pgStatus.connected && pgStatus.tablesReady) {
     try {
+      const t = getSqlTimeHelpers();
+      const dateExpr = t.dateExpr('tightening_time');
       const sqlRes = await query(`
         SELECT 
-          TO_CHAR(tightening_time::timestamptz, 'YYYY-MM-DD') as cycle_date,
+          ${dateExpr} as cycle_date,
           AVG(pulse_count) as avg_pulse,
           MIN(pulse_count) as min_pulse,
           MAX(pulse_count) as max_pulse,
@@ -36,8 +38,8 @@ async function buildRealDailyPulseTrend(wrench, daysCount = 8) {
           COUNT(*) FILTER (WHERE torque_status = 'OK') as ok_count
         FROM wrench_tightening_cycles
         WHERE wrench_id = $1
-          AND tightening_time >= $2::timestamptz
-        GROUP BY TO_CHAR(tightening_time::timestamptz, 'YYYY-MM-DD')
+          AND tightening_time >= $2${t.paramCast}
+        GROUP BY ${dateExpr}
         ORDER BY cycle_date ASC;
       `, [wrench.wrench_id, `${cutoffIso} 00:00:00`]);
 
