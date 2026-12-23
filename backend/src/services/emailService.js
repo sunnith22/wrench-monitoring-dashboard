@@ -75,7 +75,8 @@ async function dispatchPulseEmailAlert({
   folder,
   measuredPulse,
   pulseLimit,
-  lowerLimit = null,
+  warningLimit = null,
+  severity = 'CRITICAL',
   engineNumber = 'NG60201',
   torque = 22.0,
   angle = 45.0,
@@ -108,23 +109,26 @@ async function dispatchPulseEmailAlert({
   }
 
   const smtp = getSmtpCredentials();
-  const limitLabel = lowerLimit !== null && lowerLimit !== undefined
-    ? `${lowerLimit}–${pulseLimit}`
-    : `${pulseLimit}`;
-  const subject = `[TNGA Alert] Station ${station} - ${toolName}: ${measuredPulse} pulses (Limit: ${limitLabel})`;
+  const isWarning = String(severity).toUpperCase() === 'WARNING';
+  const severityTag = isWarning ? 'WARNING' : 'CRITICAL';
+  const limitLabel = warningLimit !== null && warningLimit !== undefined
+    ? `Warning: ${warningLimit} | Critical: ${pulseLimit}`
+    : `Critical: ${pulseLimit}`;
+  const pulseColor = isWarning ? '#b45309' : '#dc2626';
+  const subject = `[TNGA ${severityTag}] Station ${station} - ${toolName}: ${measuredPulse} pulses (${limitLabel})`;
   const streakLine = consecutiveBreaches > 1
-    ? `Sustained Breach: ${consecutiveBreaches} consecutive cycles (${recentPulses.join(', ')})`
+    ? `Sustained ${severityTag}: ${consecutiveBreaches} consecutive cycles (${recentPulses.join(', ')})`
     : '';
   const streakHtml = consecutiveBreaches > 1
-    ? `<strong>Sustained Breach:</strong> ${consecutiveBreaches} consecutive cycles (${recentPulses.join(', ')})<br>\n        `
+    ? `<strong>Sustained ${severityTag}:</strong> ${consecutiveBreaches} consecutive cycles (${recentPulses.join(', ')})<br>\n        `
     : '';
 
   const textContent = [
-    `TNGA Impact Wrench Pulse Alert`,
+    `TNGA Impact Wrench Pulse ${severityTag} Alert`,
     ``,
     `Tool: ${toolName} (${wrenchId})`,
     `Station: ${station} | Folder: ${folder}`,
-    `Measured Pulses: ${measuredPulse} (Limit: ${limitLabel})`,
+    `Measured Pulses: ${measuredPulse} (${limitLabel})`,
     ...(streakLine ? [streakLine] : []),
     `Torque: ${torque} N·m`,
     `Time: ${timestamp}`,
@@ -134,11 +138,11 @@ async function dispatchPulseEmailAlert({
 
   const htmlContent = `
     <div style="font-family: Arial, sans-serif; font-size: 14px; color: #111827; line-height: 1.6;">
-      <p><strong>TNGA Impact Wrench Pulse Alert</strong></p>
+      <p><strong>TNGA Impact Wrench Pulse ${severityTag} Alert</strong></p>
       <p>
         <strong>Tool:</strong> ${toolName} (${wrenchId})<br>
         <strong>Station:</strong> ${station} | <strong>Folder:</strong> ${folder}<br>
-        <strong>Measured Pulses:</strong> <span style="color: #dc2626;"><strong>${measuredPulse}</strong></span> (Limit: ${limitLabel})<br>
+        <strong>Measured Pulses:</strong> <span style="color: ${pulseColor};"><strong>${measuredPulse}</strong></span> (${limitLabel})<br>
         ${streakHtml}<strong>Torque:</strong> ${torque} N·m<br>
         <strong>Time:</strong> ${timestamp}
       </p>

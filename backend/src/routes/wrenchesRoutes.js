@@ -10,7 +10,7 @@ const { syncSingleFolder } = require('../services/csvIngestionService');
 const { calculateWrenchAnalytics } = require('../services/analyticsService');
 const {
   getToolThreshold,
-  getToolLowerThreshold,
+  getToolWarningThreshold,
   getToolThresholdDetails,
   getToolChanges
 } = require('../services/configService');
@@ -28,7 +28,8 @@ router.get('/', async (req, res) => {
     ...w,
     accumulated_pulses: pulsesMap.get(w.wrench_id) ?? 0,
     default_pulse_threshold: getToolThreshold(w.wrench_id),
-    pulse_lower_limit: getToolLowerThreshold(w.wrench_id),
+    critical_limit: getToolThreshold(w.wrench_id),
+    warning_limit: getToolWarningThreshold(w.wrench_id),
     pulse_threshold_details: getToolThresholdDetails(w.wrench_id)
   }));
 
@@ -78,9 +79,9 @@ router.get('/:wrenchId', async (req, res) => {
       });
     }
 
-    // Retrieve live dynamic thresholds configured by Admin
-    const activeThreshold = getToolThreshold(baseWrench.wrench_id);
-    const lowerThreshold = getToolLowerThreshold(baseWrench.wrench_id);
+    // Retrieve live dynamic Warning & Critical limits configured by Admin
+    const criticalLimit = getToolThreshold(baseWrench.wrench_id);
+    const warningLimit = getToolWarningThreshold(baseWrench.wrench_id);
     const thresholdDetails = getToolThresholdDetails(baseWrench.wrench_id);
     const retentionCutoffIso = getRetentionCutoffKeys().iso;
     const todayIso = getSystemDateKeys().iso;
@@ -89,9 +90,9 @@ router.get('/:wrenchId', async (req, res) => {
 
     const wrench = {
       ...baseWrench,
-      default_pulse_threshold: activeThreshold,
-      pulse_upper_limit: activeThreshold,
-      pulse_lower_limit: lowerThreshold,
+      default_pulse_threshold: criticalLimit,
+      critical_limit: criticalLimit,
+      warning_limit: warningLimit,
       pulse_threshold_details: thresholdDetails,
       approved_torque_target: thresholdDetails?.target_torque ?? baseWrench.approved_torque_target,
       approved_torque_min: thresholdDetails?.torque_min ?? baseWrench.approved_torque_min,
@@ -125,8 +126,8 @@ router.get('/:wrenchId', async (req, res) => {
       ? getToolChanges({ wrench_id: wrench.wrench_id }).filter(tc => !tc.date || tc.date >= retentionCutoffIso)
       : getToolChanges({ wrench_id: wrench.wrench_id, date: targetDate });
 
-    // Calculate statistical metrics using both upper and lower limits
-    const analytics = calculateWrenchAnalytics(rawRecords, activeThreshold, lowerThreshold);
+    // Calculate statistical metrics using Warning and Critical limits
+    const analytics = calculateWrenchAnalytics(rawRecords, criticalLimit, warningLimit);
 
     res.json({
       success: true,

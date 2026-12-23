@@ -1,5 +1,10 @@
 
-function calculateWrenchAnalytics(records, thresholdMax, thresholdMin = 4) {
+function calculateWrenchAnalytics(records, criticalLimit, warningLimit) {
+  const crit = Math.max(2, Number(criticalLimit ?? 25));
+  const warn = warningLimit !== undefined && warningLimit !== null
+    ? Math.max(1, Math.min(crit - 1, Number(warningLimit)))
+    : Math.max(1, crit - 3);
+
   if (!records || records.length === 0) {
     return {
       totalCount: 0,
@@ -13,10 +18,14 @@ function calculateWrenchAnalytics(records, thresholdMax, thresholdMin = 4) {
       ngCount: 0,
       okPercentage: 100,
       ngPercentage: 0,
-      thresholdMax,
-      thresholdMin,
+      warningLimit: warn,
+      criticalLimit: crit,
+      warningThreshold: warn,
+      thresholdMax: crit,
       chartData: [],
       dailyAverages: [],
+      warningCount: 0,
+      criticalCount: 0,
       breachCount: 0,
       status: 'NORMAL'
     };
@@ -29,7 +38,8 @@ function calculateWrenchAnalytics(records, thresholdMax, thresholdMin = 4) {
   let sumTorque = 0;
   let sumDuration = 0;
   let okCount = 0;
-  let breachCount = 0;
+  let warningCount = 0;
+  let criticalCount = 0;
   const dailyBuckets = {};
   const chartData = new Array(totalCount);
 
@@ -46,8 +56,11 @@ function calculateWrenchAnalytics(records, thresholdMax, thresholdMin = 4) {
     sumDuration += duration;
     if (rec.judgement === 'OK') okCount++;
 
-    const isBreach = pulse > thresholdMax || pulse < thresholdMin;
-    if (isBreach) breachCount++;
+    const isCritical = pulse > crit;
+    const isWarning = !isCritical && pulse > warn;
+    if (isCritical) criticalCount++;
+    else if (isWarning) warningCount++;
+    const pulseLevel = isCritical ? 'CRITICAL' : (isWarning ? 'WARNING' : 'NORMAL');
 
     const ts = String(rec.timestamp || '');
     const [datePart, timePart] = ts.includes(' ') ? ts.split(' ') : ['', ts];
@@ -65,7 +78,10 @@ function calculateWrenchAnalytics(records, thresholdMax, thresholdMin = 4) {
       angle: rec.angle,
       tightening_time: duration,
       judgement: rec.judgement,
-      is_breach: isBreach
+      pulse_level: pulseLevel,
+      is_warning: isWarning,
+      is_critical: isCritical,
+      is_breach: isCritical || isWarning
     };
 
     const dateKey = datePart || 'Today';
@@ -97,9 +113,9 @@ function calculateWrenchAnalytics(records, thresholdMax, thresholdMin = 4) {
   }));
 
   let status = 'NORMAL';
-  if (breachCount > 0 || lastPulse > thresholdMax || lastPulse < thresholdMin) {
+  if (lastPulse > crit || criticalCount > 0) {
     status = 'CRITICAL';
-  } else if (lastPulse >= thresholdMax - 2) {
+  } else if (lastPulse > warn || warningCount > 0) {
     status = 'WARNING';
   }
 
@@ -115,12 +131,15 @@ function calculateWrenchAnalytics(records, thresholdMax, thresholdMin = 4) {
     ngCount,
     okPercentage,
     ngPercentage,
-    thresholdMax,
-    thresholdMin,
-    warningThreshold: Math.max(1, thresholdMax - 3),
+    warningLimit: warn,
+    criticalLimit: crit,
+    warningThreshold: warn,
+    thresholdMax: crit,
     chartData,
     dailyAverages,
-    breachCount,
+    warningCount,
+    criticalCount,
+    breachCount: warningCount + criticalCount,
     status
   };
 }

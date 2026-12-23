@@ -28,6 +28,7 @@ export default function HomePage({ overview, onNavigateTab, onSelectWrench }) {
   const greenTools = kpi?.green_tools ?? totalWrenches;
   const yellowTools = kpi?.yellow_tools ?? 0;
   const redTools = kpi?.red_tools ?? 0;
+  const consecutiveReq = kpi?.consecutive_required ?? 5;
 
   const activePieData = judgement_donut.filter(d => Number(d?.value || 0) > 0);
   const hasPieData = (okCount + ngCount) > 0 && activePieData.length > 0;
@@ -70,10 +71,10 @@ export default function HomePage({ overview, onNavigateTab, onSelectWrench }) {
                 {greenTools} OK
               </span>
               <span style={{ padding: '2px 8px', borderRadius: '999px', background: '#fefce8', color: '#854d0e', border: '1px solid #fde047' }}>
-                {yellowTools} Watch (≥3)
+                {yellowTools} Warning (≥{consecutiveReq})
               </span>
               <span style={{ padding: '2px 8px', borderRadius: '999px', background: '#fef2f2', color: '#991b1b', border: '1px solid #fca5a5' }}>
-                {redTools} Critical (&gt;5)
+                {redTools} Critical (≥{consecutiveReq})
               </span>
             </div>
           </div>
@@ -205,15 +206,15 @@ export default function HomePage({ overview, onNavigateTab, onSelectWrench }) {
           <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap', fontSize: '12px', fontWeight: 600 }}>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: '#065f46' }}>
               <span style={{ width: '12px', height: '12px', borderRadius: '3px', background: '#ecfdf5', border: '1.5px solid #34d399' }} />
-              Green: In Limit (&lt;3 breaches)
+              Green: Normal
             </span>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: '#854d0e' }}>
               <span style={{ width: '12px', height: '12px', borderRadius: '3px', background: '#fefce8', border: '1.5px solid #eab308' }} />
-              Yellow: ≥3 Continuous Breaches
+              Yellow: ≥{consecutiveReq}× Above Warning Limit
             </span>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: '#991b1b' }}>
               <span style={{ width: '12px', height: '12px', borderRadius: '3px', background: '#fef2f2', border: '1.5px solid #ef4444' }} />
-              Red: &gt;5 Continuous Breaches
+              Red: ≥{consecutiveReq}× Above Critical Limit
             </span>
           </div>
         </div>
@@ -244,7 +245,7 @@ export default function HomePage({ overview, onNavigateTab, onSelectWrench }) {
                   )}
                   {assy.yellow_count > 0 && (
                     <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '6px', background: '#fef9c3', color: '#854d0e' }}>
-                      {assy.yellow_count} Watch
+                      {assy.yellow_count} Warning
                     </span>
                   )}
                 </div>
@@ -271,17 +272,19 @@ export default function HomePage({ overview, onNavigateTab, onSelectWrench }) {
 
               <div className="tool-square-grid">
                 {(assy.tools || []).map(tool => {
+                  const reqCount = tool.consecutive_required ?? consecutiveReq;
                   const statusLabel =
                     tool.status_color === 'RED'
-                      ? `CRITICAL (${tool.consecutive_breaches} continuous breaches)`
+                      ? `CRITICAL (${tool.consecutive_critical_breaches ?? tool.consecutive_breaches}× > ${tool.critical_limit})`
                       : tool.status_color === 'YELLOW'
-                        ? `WATCH (${tool.consecutive_breaches} continuous breaches)`
-                        : 'IN LIMIT';
+                        ? `WARNING (${tool.consecutive_warning_breaches ?? tool.consecutive_breaches}× > ${tool.warning_limit})`
+                        : 'NORMAL';
                   const tooltipText = [
                     `${tool.tool_name} (${tool.brand})`,
                     `ID: ${tool.wrench_id}`,
                     `Station: ${tool.station} • Folder: F${tool.folder} • ${tool.sub_assembly_name}`,
-                    `Pulse Limits: ${tool.lower_limit} – ${tool.upper_limit} pulses`,
+                    `Warning Limit: ${tool.warning_limit} • Critical Limit: ${tool.critical_limit} pulses`,
+                    `Trigger Count: ${reqCount} consecutive cycles`,
                     `Latest Pulse: ${tool.last_pulse !== null ? tool.last_pulse : 'No data today'}`,
                     `Status: ${statusLabel}`
                   ].join('\n');
@@ -297,7 +300,7 @@ export default function HomePage({ overview, onNavigateTab, onSelectWrench }) {
                         onNavigateTab('wrench-analysis');
                       }}
                     >
-                      {tool.consecutive_breaches >= 3 && (
+                      {(tool.status_color === 'YELLOW' || tool.status_color === 'RED') && tool.consecutive_breaches > 0 && (
                         <span style={{
                           position: 'absolute',
                           top: '2px',

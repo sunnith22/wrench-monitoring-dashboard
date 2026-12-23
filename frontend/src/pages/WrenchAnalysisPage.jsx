@@ -74,8 +74,8 @@ export default function WrenchAnalysisPage({ wrenchId, onSelectWrench }) {
     retention_cutoff_date = ''
   } = wrenchData || {};
 
-  const thresholdMax = wrench?.pulse_upper_limit ?? wrench?.default_pulse_threshold ?? 25;
-  const thresholdMin = wrench?.pulse_lower_limit ?? wrench?.pulse_threshold_details?.pulse_lower_limit ?? 4;
+  const criticalLimit = wrench?.critical_limit ?? wrench?.default_pulse_threshold ?? 25;
+  const warningLimit = wrench?.warning_limit ?? wrench?.pulse_threshold_details?.warning_limit ?? Math.max(1, criticalLimit - 3);
   const chartData = analytics?.chartData || [];
   const dailyAverages = analytics?.dailyAverages || [];
 
@@ -236,9 +236,9 @@ export default function WrenchAnalysisPage({ wrenchId, onSelectWrench }) {
             <div style={{ width: '1px', height: '14px', background: 'var(--border-color)' }} />
             <div>
               <span style={{ color: 'var(--text-muted)' }}>Pulse Limits: </span>
-              <strong style={{ color: '#b45309' }}>{thresholdMin} (Lower)</strong>
-              <span style={{ color: 'var(--text-muted)' }}> – </span>
-              <strong style={{ color: 'var(--accent-red-text)' }}>{thresholdMax} (Upper)</strong>
+              <strong style={{ color: '#b45309' }}>{warningLimit} (Warning)</strong>
+              <span style={{ color: 'var(--text-muted)' }}> • </span>
+              <strong style={{ color: 'var(--accent-red-text)' }}>{criticalLimit} (Critical)</strong>
             </div>
             <div style={{ width: '1px', height: '14px', background: 'var(--border-color)' }} />
             <div>
@@ -283,9 +283,11 @@ export default function WrenchAnalysisPage({ wrenchId, onSelectWrench }) {
               <div style={{
                 fontSize: '32px',
                 fontWeight: 800,
-                color: analytics?.totalCount > 0 && ((analytics?.lastPulse || 0) > thresholdMax || (analytics?.lastPulse || 0) < thresholdMin)
+                color: analytics?.totalCount > 0 && (analytics?.lastPulse || 0) > criticalLimit
                   ? 'var(--accent-red-text)'
-                  : 'var(--text-primary)',
+                  : analytics?.totalCount > 0 && (analytics?.lastPulse || 0) > warningLimit
+                    ? '#b45309'
+                    : 'var(--text-primary)',
                 marginTop: '4px'
               }}>
                 {analytics?.lastPulse || 0}
@@ -294,10 +296,12 @@ export default function WrenchAnalysisPage({ wrenchId, onSelectWrench }) {
                 </span>
               </div>
               <div style={{ marginTop: '10px', fontSize: '12px' }}>
-                {analytics?.totalCount > 0 && ((analytics?.lastPulse || 0) > thresholdMax || (analytics?.lastPulse || 0) < thresholdMin) ? (
-                  <span style={{ color: 'var(--accent-red-text)', fontWeight: 600 }}>⚠️ Outside Pulse Limits!</span>
+                {analytics?.totalCount > 0 && (analytics?.lastPulse || 0) > criticalLimit ? (
+                  <span style={{ color: 'var(--accent-red-text)', fontWeight: 600 }}>⚠️ Above Critical Limit (&gt;{criticalLimit})!</span>
+                ) : analytics?.totalCount > 0 && (analytics?.lastPulse || 0) > warningLimit ? (
+                  <span style={{ color: '#b45309', fontWeight: 600 }}>⚠️ Above Warning Limit (&gt;{warningLimit})</span>
                 ) : (
-                  <span style={{ color: 'var(--accent-green-text)', fontWeight: 500 }}>✓ Within Safe Limits [{thresholdMin}–{thresholdMax}]</span>
+                  <span style={{ color: 'var(--accent-green-text)', fontWeight: 500 }}>✓ Normal (Warn: {warningLimit} / Crit: {criticalLimit})</span>
                 )}
               </div>
             </div>
@@ -343,10 +347,11 @@ export default function WrenchAnalysisPage({ wrenchId, onSelectWrench }) {
                 </h3>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '14px', fontSize: '12px', flexWrap: 'wrap' }}>
-                <span style={{ color: 'var(--accent-blue)', fontWeight: 600 }}>● OK Pulse</span>
-                <span style={{ color: 'var(--accent-red-text)', fontWeight: 600 }}>● Limit Breach</span>
-                <span style={{ color: 'var(--accent-red-text)' }}>--- Upper ({thresholdMax})</span>
-                <span style={{ color: '#b45309' }}>--- Lower ({thresholdMin})</span>
+                <span style={{ color: 'var(--accent-blue)', fontWeight: 600 }}>● Normal</span>
+                <span style={{ color: '#b45309', fontWeight: 600 }}>● Warning</span>
+                <span style={{ color: 'var(--accent-red-text)', fontWeight: 600 }}>● Critical</span>
+                <span style={{ color: '#b45309' }}>--- Warning ({warningLimit})</span>
+                <span style={{ color: 'var(--accent-red-text)' }}>--- Critical ({criticalLimit})</span>
                 <span style={{ color: '#15803d', fontWeight: 600 }}>┆ Tool Change</span>
               </div>
             </div>
@@ -431,7 +436,7 @@ export default function WrenchAnalysisPage({ wrenchId, onSelectWrench }) {
                     <YAxis
                       stroke="#94a3b8"
                       fontSize={11}
-                      domain={[0, (dataMax) => Math.max(thresholdMax + 6, Math.ceil((dataMax || 30) * 1.15))]}
+                      domain={[0, (dataMax) => Math.max(criticalLimit + 6, Math.ceil((dataMax || 30) * 1.15))]}
                       tickLine={false}
                       dx={-4}
                     />
@@ -451,12 +456,14 @@ export default function WrenchAnalysisPage({ wrenchId, onSelectWrench }) {
                               </div>
                             );
                           }
-                          const isBreach = d.pulse_count > thresholdMax || d.pulse_count < thresholdMin;
+                          const isCritical = d.pulse_count > criticalLimit;
+                          const isWarning = !isCritical && d.pulse_count > warningLimit;
+                          const pulseColor = isCritical ? 'var(--accent-red-text)' : (isWarning ? '#b45309' : 'var(--accent-blue)');
                           return (
                             <div style={{ background: '#ffffff', padding: '10px 14px', borderRadius: '8px', border: '1px solid var(--border-color)', boxShadow: 'var(--shadow-md)', fontSize: '12px' }}>
                               <div style={{ fontWeight: 700, marginBottom: '4px' }}>Cycle #{d.index} • Engine: {d.engine_number}</div>
                               <div>Timestamp: <strong>{d.timestamp || d.time}</strong></div>
-                              <div>Pulse Count: <strong style={{ color: isBreach ? 'var(--accent-red-text)' : 'var(--accent-blue)' }}>{d.pulse_count}</strong> (Limits: {thresholdMin}–{thresholdMax})</div>
+                              <div>Pulse Count: <strong style={{ color: pulseColor }}>{d.pulse_count}</strong> (Warn: {warningLimit} • Crit: {criticalLimit})</div>
                               <div>Torque: <strong>{d.torque} N·m</strong> • Angle: <strong>{d.angle}°</strong></div>
                               <div>Duration: <strong>{d.tightening_time}s</strong></div>
                               {d.toolChangeEvent && (
@@ -471,18 +478,18 @@ export default function WrenchAnalysisPage({ wrenchId, onSelectWrench }) {
                       }}
                     />
                     <ReferenceLine
-                      y={thresholdMax}
+                      y={criticalLimit}
                       stroke="#ef4444"
                       strokeDasharray="5 5"
                       strokeWidth={1.8}
-                      label={{ value: `Upper Limit: ${thresholdMax}`, fill: '#dc2626', fontSize: 11, fontWeight: 700, position: 'insideTopRight' }}
+                      label={{ value: `Critical Limit: ${criticalLimit}`, fill: '#dc2626', fontSize: 11, fontWeight: 700, position: 'insideTopRight' }}
                     />
                     <ReferenceLine
-                      y={thresholdMin}
+                      y={warningLimit}
                       stroke="#f59e0b"
                       strokeDasharray="5 5"
                       strokeWidth={1.8}
-                      label={{ value: `Lower Limit: ${thresholdMin}`, fill: '#b45309', fontSize: 11, fontWeight: 700, position: 'insideBottomRight' }}
+                      label={{ value: `Warning Limit: ${warningLimit}`, fill: '#b45309', fontSize: 11, fontWeight: 700, position: 'insideBottomRight' }}
                     />
                     {visibleToolChangeMarkers.map((tc, i) => (
                       <ReferenceLine
@@ -507,8 +514,11 @@ export default function WrenchAnalysisPage({ wrenchId, onSelectWrench }) {
                         if (!cx || !cy || payload.is_tool_change_marker || payload.pulse_count === null || payload.pulse_count === undefined) {
                           return null;
                         }
-                        const isBreach = payload.pulse_count > thresholdMax || payload.pulse_count < thresholdMin;
-                        return <circle cx={cx} cy={cy} r={isBreach ? 5.5 : 3.5} fill={isBreach ? '#ef4444' : '#2563eb'} stroke="#ffffff" strokeWidth={1.5} />;
+                        const isCritical = payload.pulse_count > criticalLimit;
+                        const isWarning = !isCritical && payload.pulse_count > warningLimit;
+                        const fill = isCritical ? '#ef4444' : (isWarning ? '#f59e0b' : '#2563eb');
+                        const radius = isCritical ? 5.5 : (isWarning ? 4.8 : 3.5);
+                        return <circle cx={cx} cy={cy} r={radius} fill={fill} stroke="#ffffff" strokeWidth={1.5} />;
                       }}
                     />
                   </ComposedChart>
@@ -601,15 +611,16 @@ export default function WrenchAnalysisPage({ wrenchId, onSelectWrench }) {
               </thead>
               <tbody>
                 {recent_operations.map((op, idx) => {
-                  const isBreach = op.pulse_count > thresholdMax || op.pulse_count < thresholdMin;
+                  const isCritical = op.pulse_count > criticalLimit;
+                  const isWarning = !isCritical && op.pulse_count > warningLimit;
                   return (
                     <tr key={idx}>
                       <td>{op.timestamp}</td>
                       <td style={{ fontFamily: 'monospace', fontWeight: 600 }}>{op.engine_number}</td>
                       <td>{op.work_no}</td>
                       <td>
-                        <strong style={{ color: isBreach ? '#dc2626' : 'var(--text-primary)' }}>
-                          {op.pulse_count} {isBreach && '⚠️'}
+                        <strong style={{ color: isCritical ? '#dc2626' : (isWarning ? '#b45309' : 'var(--text-primary)') }}>
+                          {op.pulse_count} {(isCritical || isWarning) && '⚠️'}
                         </strong>
                       </td>
                       <td>{op.torque} N·m</td>

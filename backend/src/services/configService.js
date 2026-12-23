@@ -4,7 +4,19 @@ const { ALL_WRENCH_ASSETS } = require('../data/wrenchCatalog');
 const { getSystemDateKeys, extractDateIso } = require('../utils/dateUtils');
 
 const CONFIG_FILE_PATH = path.join(__dirname, '../data/runtimeConfig.json');
-const DEFAULT_LOWER_PULSE_LIMIT = 4;
+const DEFAULT_WARNING_OFFSET = 3;
+
+function computeDefaultWarningLimit(criticalLimit) {
+  return Math.max(1, Number(criticalLimit || 25) - DEFAULT_WARNING_OFFSET);
+}
+
+function normalizeToolThresholds(entry, fallbackCritical = 25) {
+  const critical = Math.max(2, parseInt(entry?.pulse_limit ?? entry?.critical_limit ?? fallbackCritical, 10) || fallbackCritical);
+  let warning = parseInt(entry?.warning_limit ?? computeDefaultWarningLimit(critical), 10);
+  if (isNaN(warning) || warning < 1) warning = computeDefaultWarningLimit(critical);
+  if (warning >= critical) warning = Math.max(1, critical - 1);
+  return { warning, critical };
+}
 
 // Default initial schedule based on TNGA production line breaks
 const DEFAULT_SCHEDULE = [
@@ -53,8 +65,8 @@ function loadConfig() {
 
     // Populate default thresholds for mapped tools from catalog
     for (const tool of ALL_WRENCH_ASSETS) {
-      const defLimit = tool.default_pulse_threshold || 25;
-      const defLower = Math.min(DEFAULT_LOWER_PULSE_LIMIT, Math.max(0, defLimit - 1));
+      const defCritical = Math.max(2, tool.default_pulse_threshold || 25);
+      const defWarning = computeDefaultWarningLimit(defCritical);
       inMemoryConfig.thresholds[tool.wrench_id] = {
         wrench_id: tool.wrench_id,
         tool_name: tool.tool_name,
@@ -63,9 +75,9 @@ function loadConfig() {
         brand: tool.brand,
         line_code: tool.line_code,
         assembly_name: tool.assembly_name,
-        pulse_limit: defLimit,
-        pulse_lower_limit: defLower,
-        warning_limit: Math.max(1, defLimit - 3),
+        pulse_limit: defCritical,
+        critical_limit: defCritical,
+        warning_limit: defWarning,
         target_torque: tool.approved_torque_target || 22.0,
         email_trigger_enabled: true,
         updated_at: new Date().toISOString(),
@@ -105,8 +117,8 @@ function loadConfig() {
 
     for (const tool of ALL_WRENCH_ASSETS) {
       const existing = inMemoryConfig.thresholds[tool.wrench_id];
-      const defLimit = tool.default_pulse_threshold || 25;
-      const defLower = Math.min(DEFAULT_LOWER_PULSE_LIMIT, Math.max(0, defLimit - 1));
+      const defCritical = Math.max(2, tool.default_pulse_threshold || 25);
+      const defWarning = computeDefaultWarningLimit(defCritical);
       if (!existing) {
         inMemoryConfig.thresholds[tool.wrench_id] = {
           wrench_id: tool.wrench_id,
@@ -116,9 +128,9 @@ function loadConfig() {
           brand: tool.brand,
           line_code: tool.line_code,
           assembly_name: tool.assembly_name,
-          pulse_limit: defLimit,
-          pulse_lower_limit: defLower,
-          warning_limit: Math.max(1, defLimit - 3),
+          pulse_limit: defCritical,
+          critical_limit: defCritical,
+          warning_limit: defWarning,
           target_torque: tool.approved_torque_target || 22.0,
           email_trigger_enabled: true,
           updated_at: new Date().toISOString(),
@@ -126,8 +138,15 @@ function loadConfig() {
         };
         updated = true;
       } else {
-        if (existing.pulse_lower_limit === undefined || existing.pulse_lower_limit === null) {
-          existing.pulse_lower_limit = Math.min(DEFAULT_LOWER_PULSE_LIMIT, Math.max(0, (existing.pulse_limit || defLimit) - 1));
+        if (existing.pulse_lower_limit !== undefined) {
+          delete existing.pulse_lower_limit;
+          updated = true;
+        }
+        const { warning, critical } = normalizeToolThresholds(existing, defCritical);
+        if (existing.pulse_limit !== critical || existing.critical_limit !== critical || existing.warning_limit !== warning) {
+          existing.pulse_limit = critical;
+          existing.critical_limit = critical;
+          existing.warning_limit = warning;
           updated = true;
         }
         // Keep metadata synced if catalog tool names/folders/stations updated
@@ -242,125 +261,127 @@ function deleteScheduleWindow(id, user = 'Admin') {
 function getToolThreshold(wrenchId) {
   const config = loadConfig();
   if (config.thresholds && config.thresholds[wrenchId]) {
-    return config.thresholds[wrenchId].pulse_limit;
+    return normalizeToolThresholds(config.thresholds[wrenchId]).critical;
   }
   const tool = ALL_WRENCH_ASSETS.find(w => w.wrench_id === wrenchId);
-  return tool ? (tool.default_pulse_threshold || 25) : 25;
+  return tool ? Math.max(2, tool.default_pulse_threshold || 25) : 25;
 }
 
-function getToolLowerThreshold(wrenchId) {
+function getToolWarningThreshold(wrenchId) {
   const config = loadConfig();
   const entry = config.thresholds?.[wrenchId];
-  if (entry && entry.pulse_lower_limit !== undefined && entry.pulse_lower_limit !== null) {
-    return Number(entry.pulse_lower_limit);
-  }
-  const upper = getToolThreshold(wrenchId);
-  return Math.min(DEFAULT_LOWER_PULSE_LIMIT, Math.max(0, upper - 1));
+  const tool = ALL_WRENCH_ASSETS.find(w => w.wrench_id === wrenchId);
+  const defCritical = tool ? Math.max(2, tool.default_pulse_threshold || 25) : 25;
+  return normalizeToolThresholds(entry, defCritical).warning;
 }
 
 function getToolThresholdDetails(wrenchId) {
   const config = loadConfig();
+  const tool = ALL_WRENCH_ASSETS.find(w => w.wrench_id === wrenchId);
+  const defCritical = tool ? Math.max(2, tool.default_pulse_threshold || 25) : 25;
   if (config.thresholds && config.thresholds[wrenchId]) {
     const entry = config.thresholds[wrenchId];
+    const { warning, critical } = normalizeToolThresholds(entry, defCritical);
+    const { pulse_lower_limit: _ignored, ...rest } = entry;
     return {
-      ...entry,
-      pulse_lower_limit: entry.pulse_lower_limit !== undefined && entry.pulse_lower_limit !== null
-        ? Number(entry.pulse_lower_limit)
-        : Math.min(DEFAULT_LOWER_PULSE_LIMIT, Math.max(0, (entry.pulse_limit || 25) - 1))
+      ...rest,
+      pulse_limit: critical,
+      critical_limit: critical,
+      warning_limit: warning
     };
   }
-  const tool = ALL_WRENCH_ASSETS.find(w => w.wrench_id === wrenchId);
-  const defLimit = tool ? (tool.default_pulse_threshold || 25) : 25;
   return {
     wrench_id: wrenchId,
     tool_name: tool ? tool.tool_name : 'Unknown Tool',
     station: tool ? tool.station : '',
     folder: tool ? tool.folder : '',
     brand: tool ? tool.brand : 'URYU',
-    pulse_limit: defLimit,
-    pulse_lower_limit: Math.min(DEFAULT_LOWER_PULSE_LIMIT, Math.max(0, defLimit - 1)),
-    warning_limit: Math.max(1, defLimit - 3),
+    pulse_limit: defCritical,
+    critical_limit: defCritical,
+    warning_limit: computeDefaultWarningLimit(defCritical),
     email_trigger_enabled: true
   };
 }
 
 function getAllThresholds() {
-  const config = loadConfig();
-  return ALL_WRENCH_ASSETS.map(tool => {
-    const entry = config.thresholds?.[tool.wrench_id];
-    if (!entry) return getToolThresholdDetails(tool.wrench_id);
-    return {
-      ...entry,
-      pulse_lower_limit: entry.pulse_lower_limit !== undefined && entry.pulse_lower_limit !== null
-        ? Number(entry.pulse_lower_limit)
-        : Math.min(DEFAULT_LOWER_PULSE_LIMIT, Math.max(0, (entry.pulse_limit || 25) - 1))
-    };
-  });
+  return ALL_WRENCH_ASSETS.map(tool => getToolThresholdDetails(tool.wrench_id));
 }
 
-function updateToolThreshold(wrenchId, { pulse_limit, pulse_lower_limit, warning_limit, email_trigger_enabled, target_torque, torque_min, torque_max }, user = 'Admin') {
+function updateToolThreshold(
+  wrenchId,
+  { pulse_limit, critical_limit, warning_limit, email_trigger_enabled, target_torque, torque_min, torque_max },
+  user = 'Admin'
+) {
   const config = loadConfig();
   if (!config.thresholds[wrenchId]) {
     config.thresholds[wrenchId] = getToolThresholdDetails(wrenchId);
   }
 
-  const oldLimit = config.thresholds[wrenchId].pulse_limit;
-  const oldLowerLimit = config.thresholds[wrenchId].pulse_lower_limit ?? Math.min(DEFAULT_LOWER_PULSE_LIMIT, Math.max(0, oldLimit - 1));
-  const newLimit = parseInt(pulse_limit, 10);
-  if (isNaN(newLimit) || newLimit < 1) {
-    throw new Error('Upper pulse limit must be a positive integer greater than 0');
+  const entry = config.thresholds[wrenchId];
+  const { warning: oldWarning, critical: oldCritical } = normalizeToolThresholds(entry);
+
+  const rawCritical = critical_limit !== undefined && critical_limit !== null && critical_limit !== ''
+    ? critical_limit
+    : pulse_limit;
+  const newCritical = rawCritical !== undefined && rawCritical !== null && rawCritical !== ''
+    ? parseInt(rawCritical, 10)
+    : oldCritical;
+
+  if (isNaN(newCritical) || newCritical < 2) {
+    throw new Error('Critical pulse limit must be an integer greater than or equal to 2');
   }
 
-  let newLowerLimit = oldLowerLimit;
-  if (pulse_lower_limit !== undefined && pulse_lower_limit !== null && pulse_lower_limit !== '') {
-    newLowerLimit = parseInt(pulse_lower_limit, 10);
-    if (isNaN(newLowerLimit) || newLowerLimit < 0) {
-      throw new Error('Lower pulse limit must be 0 or greater');
+  let newWarning = oldWarning;
+  if (warning_limit !== undefined && warning_limit !== null && warning_limit !== '') {
+    newWarning = parseInt(warning_limit, 10);
+    if (isNaN(newWarning) || newWarning < 1) {
+      throw new Error('Warning pulse limit must be at least 1');
     }
-    if (newLowerLimit >= newLimit) {
-      throw new Error('Lower pulse limit must be less than upper pulse limit');
+    if (newWarning >= newCritical) {
+      throw new Error('Warning pulse limit must be less than Critical pulse limit');
     }
-  } else if (newLowerLimit >= newLimit) {
-    newLowerLimit = Math.max(0, newLimit - 1);
+  } else if (newWarning >= newCritical) {
+    newWarning = Math.max(1, newCritical - 1);
   }
 
-  config.thresholds[wrenchId].pulse_limit = newLimit;
-  config.thresholds[wrenchId].pulse_lower_limit = newLowerLimit;
-  if (warning_limit !== undefined) {
-    config.thresholds[wrenchId].warning_limit = parseInt(warning_limit, 10);
-  } else {
-    config.thresholds[wrenchId].warning_limit = Math.max(1, newLimit - 3);
-  }
+  delete entry.pulse_lower_limit;
+  entry.pulse_limit = newCritical;
+  entry.critical_limit = newCritical;
+  entry.warning_limit = newWarning;
 
   if (email_trigger_enabled !== undefined) {
-    config.thresholds[wrenchId].email_trigger_enabled = Boolean(email_trigger_enabled);
+    entry.email_trigger_enabled = Boolean(email_trigger_enabled);
   }
 
   if (target_torque !== undefined && !isNaN(parseFloat(target_torque))) {
-    config.thresholds[wrenchId].target_torque = parseFloat(target_torque);
+    entry.target_torque = parseFloat(target_torque);
   }
   if (torque_min !== undefined && !isNaN(parseFloat(torque_min))) {
-    config.thresholds[wrenchId].torque_min = parseFloat(torque_min);
+    entry.torque_min = parseFloat(torque_min);
   }
   if (torque_max !== undefined && !isNaN(parseFloat(torque_max))) {
-    config.thresholds[wrenchId].torque_max = parseFloat(torque_max);
+    entry.torque_max = parseFloat(torque_max);
   }
 
-  config.thresholds[wrenchId].updated_at = new Date().toISOString();
-  config.thresholds[wrenchId].updated_by = user;
+  entry.updated_at = new Date().toISOString();
+  entry.updated_by = user;
 
-  const toolName = config.thresholds[wrenchId].tool_name || wrenchId;
+  const toolName = entry.tool_name || wrenchId;
   recordAudit(
     'UPDATE_THRESHOLD',
-    `Changed limits for ${toolName} (${wrenchId}): upper ${oldLimit} -> ${newLimit}, lower ${oldLowerLimit} -> ${newLowerLimit}${target_torque ? `, target torque -> ${target_torque} N·m` : ''}`,
+    `Changed limits for ${toolName} (${wrenchId}): warning ${oldWarning} -> ${newWarning}, critical ${oldCritical} -> ${newCritical}${target_torque ? `, target torque -> ${target_torque} N·m` : ''}`,
     user
   );
   saveConfigToDisk();
 
-  return config.thresholds[wrenchId];
+  return entry;
 }
 
-function bulkUpdateThresholds(wrenchIds, { delta, lower_delta, pulse_limit, pulse_lower_limit, email_trigger_enabled }, user = 'Admin') {
+function bulkUpdateThresholds(
+  wrenchIds,
+  { delta, warning_delta, critical_delta, pulse_limit, critical_limit, warning_limit, email_trigger_enabled },
+  user = 'Admin'
+) {
   const config = loadConfig();
   const updated = [];
 
@@ -369,27 +390,32 @@ function bulkUpdateThresholds(wrenchIds, { delta, lower_delta, pulse_limit, puls
       config.thresholds[wrenchId] = getToolThresholdDetails(wrenchId);
     }
     const item = config.thresholds[wrenchId];
-    if (pulse_limit !== undefined) {
-      item.pulse_limit = parseInt(pulse_limit, 10);
-    } else if (delta !== undefined) {
-      item.pulse_limit = Math.max(5, item.pulse_limit + parseInt(delta, 10));
+    const { warning: curWarning, critical: curCritical } = normalizeToolThresholds(item);
+    let nextCritical = curCritical;
+    let nextWarning = curWarning;
+
+    const explicitCritical = critical_limit !== undefined && critical_limit !== null ? critical_limit : pulse_limit;
+    const critShift = critical_delta !== undefined ? critical_delta : delta;
+
+    if (explicitCritical !== undefined && explicitCritical !== null) {
+      nextCritical = Math.max(2, parseInt(explicitCritical, 10));
+    } else if (critShift !== undefined) {
+      nextCritical = Math.max(2, curCritical + parseInt(critShift, 10));
     }
 
-    const curLower = item.pulse_lower_limit !== undefined && item.pulse_lower_limit !== null
-      ? Number(item.pulse_lower_limit)
-      : Math.min(DEFAULT_LOWER_PULSE_LIMIT, Math.max(0, item.pulse_limit - 1));
-
-    if (pulse_lower_limit !== undefined && pulse_lower_limit !== null) {
-      item.pulse_lower_limit = Math.max(0, Math.min(item.pulse_limit - 1, parseInt(pulse_lower_limit, 10)));
-    } else if (lower_delta !== undefined) {
-      item.pulse_lower_limit = Math.max(0, Math.min(item.pulse_limit - 1, curLower + parseInt(lower_delta, 10)));
-    } else if (curLower >= item.pulse_limit) {
-      item.pulse_lower_limit = Math.max(0, item.pulse_limit - 1);
-    } else {
-      item.pulse_lower_limit = curLower;
+    if (warning_limit !== undefined && warning_limit !== null) {
+      nextWarning = Math.max(1, Math.min(nextCritical - 1, parseInt(warning_limit, 10)));
+    } else if (warning_delta !== undefined) {
+      nextWarning = Math.max(1, Math.min(nextCritical - 1, curWarning + parseInt(warning_delta, 10)));
+    } else if (nextWarning >= nextCritical) {
+      nextWarning = Math.max(1, nextCritical - 1);
     }
 
-    item.warning_limit = Math.max(1, item.pulse_limit - 3);
+    delete item.pulse_lower_limit;
+    item.pulse_limit = nextCritical;
+    item.critical_limit = nextCritical;
+    item.warning_limit = nextWarning;
+
     if (email_trigger_enabled !== undefined) {
       item.email_trigger_enabled = Boolean(email_trigger_enabled);
     }
@@ -398,7 +424,7 @@ function bulkUpdateThresholds(wrenchIds, { delta, lower_delta, pulse_limit, puls
     updated.push(item);
   }
 
-  recordAudit('BULK_UPDATE_THRESHOLDS', `Bulk updated pulse limits for ${updated.length} tools`, user);
+  recordAudit('BULK_UPDATE_THRESHOLDS', `Bulk updated warning/critical pulse limits for ${updated.length} tools`, user);
   saveConfigToDisk();
   return updated;
 }
@@ -554,7 +580,7 @@ module.exports = {
   updateScheduleWindow,
   deleteScheduleWindow,
   getToolThreshold,
-  getToolLowerThreshold,
+  getToolWarningThreshold,
   getToolThresholdDetails,
   getAllThresholds,
   updateToolThreshold,

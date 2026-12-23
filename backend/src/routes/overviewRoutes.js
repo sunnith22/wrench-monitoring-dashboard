@@ -3,7 +3,7 @@ const router = express.Router();
 const { ALL_WRENCH_ASSETS, ASSEMBLIES_METADATA } = require('../data/wrenchCatalog');
 const { localFallbackCycles, getPostgresStatus, getSqlTimeHelpers, query } = require('../config/postgresDB');
 const { getSystemDateKeys, extractDateIso, formatLocalTimestamp, addDaysIso } = require('../utils/dateUtils');
-const { getToolThresholdDetails, getLatestToolChangeMap } = require('../services/configService');
+const { getToolThresholdDetails, getLatestToolChangeMap, getConsecutiveBreachCount } = require('../services/configService');
 
 // In-Memory store for active alert records (starts empty; populated strictly from real breaches)
 const inMemoryAlerts = [];
@@ -113,6 +113,7 @@ router.get('/', async (req, res) => {
   }
 
   const latestChanges = getLatestToolChangeMap();
+  const consecutiveRequired = getConsecutiveBreachCount();
   let greenTools = 0;
   let yellowTools = 0;
   let redTools = 0;
@@ -129,8 +130,8 @@ router.get('/', async (req, res) => {
 
     const tools = assyTools.map(w => {
       const details = getToolThresholdDetails(w.wrench_id);
-      const upperLimit = details?.pulse_limit ?? w.default_pulse_threshold ?? 25;
-      const lowerLimit = details?.pulse_lower_limit ?? 4;
+      const criticalLimit = details?.critical_limit ?? details?.pulse_limit ?? w.default_pulse_threshold ?? 25;
+      const warningLimit = details?.warning_limit ?? Math.max(1, criticalLimit - 3);
 
       const sfKey = `${w.station || ''}||${w.folder || ''}`;
       const wRows = rowsByWrench.get(w.wrench_id) || rowsByStationFolder.get(sfKey) || [];
@@ -144,28 +145,42 @@ router.get('/', async (req, res) => {
           })
         : wRows;
 
-      // Count trailing consecutive cycles outside [lowerLimit..upperLimit]
-      let consecutiveBreaches = 0;
+      // Count trailing consecutive cycles exceeding Critical Limit and Warning Limit
+      let consecutiveCritical = 0;
       for (let i = relevantCycles.length - 1; i >= 0; i--) {
-        const p = Number(relevantCycles[i].pulse_count || 0);
-        if (p > upperLimit || p < lowerLimit) {
-          consecutiveBreaches++;
+        if (Number(relevantCycles[i].pulse_count || 0) > criticalLimit) {
+          consecutiveCritical++;
         } else {
           break;
         }
       }
 
-      // Red if >5 continuous breaches, Yellow if >=3 continuous breaches, Green otherwise
+      let consecutiveWarning = 0;
+      for (let i = relevantCycles.length - 1; i >= 0; i--) {
+        if (Number(relevantCycles[i].pulse_count || 0) > warningLimit) {
+          consecutiveWarning++;
+        } else {
+          break;
+        }
+      }
+
+      // Red if >= n consecutive pulses exceed Critical Limit,
+      // Yellow if >= n consecutive pulses exceed Warning Limit,
+      // Green otherwise.
       let statusColor = 'GREEN';
-      if (consecutiveBreaches > 5) {
+      let consecutiveBreaches = 0;
+      if (consecutiveCritical >= consecutiveRequired) {
         statusColor = 'RED';
+        consecutiveBreaches = consecutiveCritical;
         assyRed++;
         redTools++;
-      } else if (consecutiveBreaches >= 3) {
+      } else if (consecutiveWarning >= consecutiveRequired) {
         statusColor = 'YELLOW';
+        consecutiveBreaches = consecutiveWarning;
         assyYellow++;
         yellowTools++;
       } else {
+        consecutiveBreaches = Math.max(consecutiveCritical, consecutiveWarning);
         assyGreen++;
         greenTools++;
       }
@@ -182,11 +197,14 @@ router.get('/', async (req, res) => {
         sub_assembly_name: w.sub_assembly_name,
         status_color: statusColor,
         consecutive_breaches: consecutiveBreaches,
+        consecutive_warning_breaches: consecutiveWarning,
+        consecutive_critical_breaches: consecutiveCritical,
+        consecutive_required: consecutiveRequired,
         total_cycles_today: wRows.length,
         last_pulse: lastCycle ? Number(lastCycle.pulse_count || 0) : null,
         last_time: lastCycle ? formatLocalTimestamp(lastCycle.tightening_time) : null,
-        upper_limit: upperLimit,
-        lower_limit: lowerLimit
+        warning_limit: warningLimit,
+        critical_limit: criticalLimit
       };
     });
 
@@ -240,7 +258,8 @@ router.get('/', async (req, res) => {
 
       green_tools: greenTools,
       yellow_tools: yellowTools,
-      red_tools: redTools
+      red_tools: redTools,
+      consecutive_required: consecutiveRequired
     },
 
     judgement_donut: [
