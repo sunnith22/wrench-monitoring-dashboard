@@ -38,8 +38,8 @@ const { query, localFallbackCycles, getPostgresStatus, getSqlTimeHelpers, bumpDa
 const {
   getToolThreshold,
   getToolWarningThreshold,
+  getToolConsecutiveLimit,
   getToolThresholdDetails,
-  getConsecutiveBreachCount,
   getEmailConfig
 } = require('./configService');
 const { dispatchPulseEmailAlert } = require('./emailService');
@@ -662,7 +662,7 @@ async function insertCyclesToPostgres(wrench, cycles, options = {}) {
   const thresholdDetails = getToolThresholdDetails(wrench.wrench_id);
   const toolEmailEnabled = thresholdDetails?.email_trigger_enabled !== false;
   const emailCfg = getEmailConfig();
-  const consecutiveRequired = getConsecutiveBreachCount();
+  const consecutiveRequired = getToolConsecutiveLimit(wrench.wrench_id);
 
   // Filter out cycles older than the 3-month retention cutoff, deduplicate within batch, and sort chronologically
   const seenBatchKeys = new Set();

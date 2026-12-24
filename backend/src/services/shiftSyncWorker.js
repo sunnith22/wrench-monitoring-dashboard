@@ -14,6 +14,7 @@ const SYNC_LOCK_TIMEOUT_MS = parseInt(process.env.SYNC_LOCK_TIMEOUT_MS || '48000
 
 let isSyncRunning = false;
 let syncStartedAtMs = 0;
+let lastSuccessfulPullDate = null;
 let lastSyncResult = {
   timestamp: null,
   windowName: 'None',
@@ -103,6 +104,9 @@ async function runSyncPass(windowLabel = 'Manual Trigger', options = {}) {
 
     const mountMissing = pullResult.uryuSource === 'NOT_MOUNTED' && pullResult.yokotaSource === 'NOT_MOUNTED';
     const syncEndTime = new Date();
+    if (!mountMissing) {
+      lastSuccessfulPullDate = getSystemDateKeys(syncEndTime).iso;
+    }
     lastSyncResult = {
       timestamp: syncEndTime.toISOString(),
       windowName: windowLabel,
@@ -213,10 +217,13 @@ function startDynamicSyncScheduler() {
 }
 
 function getSyncStatus() {
+  const todayIso = getSystemDateKeys().iso;
   return {
     isRunning: isSyncRunning,
     syncStartedAt: syncStartedAtMs > 0 ? new Date(syncStartedAtMs).toISOString() : null,
     elapsedSeconds: isSyncRunning && syncStartedAtMs > 0 ? Math.round((Date.now() - syncStartedAtMs) / 1000) : 0,
+    lastSuccessfulPullDate,
+    hasSuccessfulPullToday: lastSuccessfulPullDate === todayIso,
     lastSync: lastSyncResult,
     csvIngestion: getCsvIngestionStatus(),
     completedWindowsCountToday: completedWindowsToday.size,

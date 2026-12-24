@@ -112,43 +112,41 @@ async function dispatchPulseEmailAlert({
   const isWarning = String(severity).toUpperCase() === 'WARNING';
   const severityTag = isWarning ? 'WARNING' : 'CRITICAL';
   const limitLabel = warningLimit !== null && warningLimit !== undefined
-    ? `Warning: ${warningLimit} | Critical: ${pulseLimit}`
+    ? `Warning: ${warningLimit}, Critical: ${pulseLimit}`
     : `Critical: ${pulseLimit}`;
-  const pulseColor = isWarning ? '#b45309' : '#dc2626';
-  const subject = `[TNGA ${severityTag}] Station ${station} - ${toolName}: ${measuredPulse} pulses (${limitLabel})`;
-  const streakLine = consecutiveBreaches > 1
-    ? `Sustained ${severityTag}: ${consecutiveBreaches} consecutive cycles (${recentPulses.join(', ')})`
-    : '';
-  const streakHtml = consecutiveBreaches > 1
-    ? `<strong>Sustained ${severityTag}:</strong> ${consecutiveBreaches} consecutive cycles (${recentPulses.join(', ')})<br>\n        `
-    : '';
+  const subject = `Pulse Alert [${severityTag}] - ${toolName} (ST ${station})`;
+  const pulsesText = recentPulses && recentPulses.length > 0 ? recentPulses.join(', ') : String(measuredPulse);
 
   const textContent = [
-    `TNGA Impact Wrench Pulse ${severityTag} Alert`,
+    `This is an automated pulse alert from the TNGA Wrench Monitoring System.`,
     ``,
+    `Severity: ${severityTag}`,
     `Tool: ${toolName} (${wrenchId})`,
     `Station: ${station} | Folder: ${folder}`,
-    `Measured Pulses: ${measuredPulse} (${limitLabel})`,
-    ...(streakLine ? [streakLine] : []),
+    `Consecutive Breaches: ${consecutiveBreaches} cycles`,
+    `Pulse Readings: ${pulsesText} (Latest: ${measuredPulse})`,
+    `Configured Limits: ${limitLabel}`,
     `Torque: ${torque} N·m`,
     `Time: ${timestamp}`,
     ``,
+    `Please inspect the tool.`,
     `Dashboard: ${smtp.dashboardUrl}`
   ].join('\n');
 
-  const htmlContent = `
-    <div style="font-family: Arial, sans-serif; font-size: 14px; color: #111827; line-height: 1.6;">
-      <p><strong>TNGA Impact Wrench Pulse ${severityTag} Alert</strong></p>
-      <p>
-        <strong>Tool:</strong> ${toolName} (${wrenchId})<br>
-        <strong>Station:</strong> ${station} | <strong>Folder:</strong> ${folder}<br>
-        <strong>Measured Pulses:</strong> <span style="color: ${pulseColor};"><strong>${measuredPulse}</strong></span> (${limitLabel})<br>
-        ${streakHtml}<strong>Torque:</strong> ${torque} N·m<br>
-        <strong>Time:</strong> ${timestamp}
-      </p>
-      <p><a href="${smtp.dashboardUrl}">Open Monitoring Dashboard</a></p>
-    </div>
-  `;
+  const htmlContent = [
+    `<div style="font-family: Arial, sans-serif; font-size: 13px; color: #111827; line-height: 1.6;">`,
+    `Automated pulse alert (${severityTag})<br><br>`,
+    `Tool: ${toolName} (${wrenchId})<br>`,
+    `Station: ${station} | Folder: ${folder}<br>`,
+    `Consecutive Breaches: ${consecutiveBreaches} cycles<br>`,
+    `Pulse Readings: ${pulsesText} (Latest: ${measuredPulse})<br>`,
+    `Configured Limits: ${limitLabel}<br>`,
+    `Torque: ${torque} N·m<br>`,
+    `Time: ${timestamp}<br><br>`,
+    `Please inspect the tool.<br>`,
+    `Dashboard: <a href="${smtp.dashboardUrl}">${smtp.dashboardUrl}</a>`,
+    `</div>`
+  ].join('\n');
 
   try {
     const mailer = getMailTransporter();

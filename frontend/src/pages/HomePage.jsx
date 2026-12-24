@@ -1,204 +1,328 @@
-import React from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Wrench,
   Layers,
   ArrowRight,
-  ShieldAlert
+  ShieldAlert,
+  CheckCircle2,
+  AlertTriangle,
+  WifiOff,
+  ChevronDown,
+  Filter
 } from 'lucide-react';
-import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip } from 'recharts';
+
+const ALL_BRANDS = ['URYU', 'YOKOTA'];
 
 export default function HomePage({ overview, onNavigateTab, onSelectWrench }) {
   const {
-    kpi,
-    judgement_donut = [],
     assembly_layouts = [],
-    recent_alerts = []
+    recent_alerts = [],
+    kpi
   } = overview || {};
 
-  const totalWrenches = kpi?.total_registered_wrenches ?? 0;
-  const uryuCount = kpi?.uryu_count ?? 0;
-  const yokotaCount = kpi?.yokota_count ?? 0;
-  const totalOps = kpi?.total_operations ?? 0;
-  const okCount = kpi?.ok_count ?? 0;
-  const ngCount = kpi?.ng_count ?? 0;
-  const okPct = kpi?.ok_percentage ?? 0;
-  const ngPct = kpi?.ng_percentage ?? 0;
-  const openAlerts = kpi?.open_alerts ?? 0;
-  const ackAlerts = kpi?.acknowledged_alerts ?? 0;
-  const greenTools = kpi?.green_tools ?? totalWrenches;
-  const yellowTools = kpi?.yellow_tools ?? 0;
-  const redTools = kpi?.red_tools ?? 0;
-  const consecutiveReq = kpi?.consecutive_required ?? 5;
+  // Multi-select brand filter: default ALL (both URYU and YOKOTA selected)
+  const [selectedBrands, setSelectedBrands] = useState(ALL_BRANDS);
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const dropdownRef = useRef(null);
 
-  const activePieData = judgement_donut.filter(d => Number(d?.value || 0) > 0);
-  const hasPieData = (okCount + ngCount) > 0 && activePieData.length > 0;
+  useEffect(() => {
+    const handleOutsideClick = (e) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
+        setDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
+
+  const isAllSelected = selectedBrands.length === ALL_BRANDS.length;
+
+  const toggleAll = () => {
+    setSelectedBrands(ALL_BRANDS);
+  };
+
+  const toggleBrand = (brand) => {
+    setSelectedBrands(prev => {
+      const hasBrand = prev.includes(brand);
+      if (hasBrand) {
+        const next = prev.filter(b => b !== brand);
+        // Never allow empty selection — revert cleanly to ALL
+        return next.length === 0 ? ALL_BRANDS : next;
+      }
+      return [...prev, brand];
+    });
+  };
+
+  const brandSet = useMemo(
+    () => new Set(selectedBrands.map(b => b.toUpperCase())),
+    [selectedBrands]
+  );
+
+  // Filter assemblies & recompute per-assembly status counts from the exact same tool objects
+  const filteredLayouts = useMemo(() => {
+    return assembly_layouts.map(assy => {
+      const tools = (assy.tools || []).filter(t =>
+        brandSet.has(String(t.brand || 'URYU').toUpperCase())
+      );
+      let green = 0;
+      let yellow = 0;
+      let red = 0;
+      let offline = 0;
+
+      for (const tool of tools) {
+        if (tool.status_color === 'GREY') offline++;
+        else if (tool.status_color === 'RED') red++;
+        else if (tool.status_color === 'YELLOW') yellow++;
+        else green++;
+      }
+
+      return {
+        ...assy,
+        tools,
+        tool_count: tools.length,
+        green_count: green,
+        yellow_count: yellow,
+        red_count: red,
+        offline_count: offline
+      };
+    });
+  }, [assembly_layouts, brandSet]);
+
+  // Compute the 5 KPI counts strictly from filteredLayouts so KPI counts & tool colors always match
+  const counts = useMemo(() => {
+    let total = 0;
+    let ok = 0;
+    let warning = 0;
+    let critical = 0;
+    let offline = 0;
+    for (const assy of filteredLayouts) {
+      total += assy.tool_count;
+      ok += assy.green_count;
+      warning += assy.yellow_count;
+      critical += assy.red_count;
+      offline += assy.offline_count;
+    }
+    return { total, ok, warning, critical, offline };
+  }, [filteredLayouts]);
+
+  const filteredAlerts = useMemo(() => {
+    return recent_alerts.filter(alt => {
+      const brand = String(
+        alt.brand || (String(alt.wrench_id || '').startsWith('YOKOTA') ? 'YOKOTA' : 'URYU')
+      ).toUpperCase();
+      return brandSet.has(brand);
+    }).slice(0, 5);
+  }, [recent_alerts, brandSet]);
+
+  const dropdownLabel = isAllSelected
+    ? `ALL (${counts.total})`
+    : `${selectedBrands.join(', ')} (${counts.total})`;
 
   const getSquareClass = (color) => {
     if (color === 'RED') return 'tool-square tool-square-red';
     if (color === 'YELLOW') return 'tool-square tool-square-yellow';
+    if (color === 'GREY') return 'tool-square tool-square-grey';
     return 'tool-square tool-square-green';
   };
 
+  const hasSuccessfulPullToday = Boolean(kpi?.has_successful_pull_today);
+
   return (
     <div>
-      {/* 1. Top Row: Total Plant Wrenches + Active Open Alerts + Production Judgement Summary Pie Chart */}
-      <div className="home-top-row">
-        {/* Total Plant Wrenches KPI */}
-        <div className="card" style={{ borderLeft: '4px solid var(--accent-blue)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-            <div>
-              <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-                Total Plant Wrenches
-              </span>
-              <div style={{ fontSize: '34px', fontWeight: 800, color: 'var(--text-primary)', marginTop: '6px' }}>
-                {totalWrenches}
-                <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-muted)', marginLeft: '6px' }}>
-                  active tools
-                </span>
-              </div>
-            </div>
-            <div style={{ padding: '10px', borderRadius: '10px', background: 'var(--accent-blue-light)', color: 'var(--accent-blue)' }}>
-              <Wrench size={20} />
-            </div>
-          </div>
-
-          <div style={{ marginTop: '14px' }}>
-            <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '8px' }}>
-              {uryuCount} URYU + {yokotaCount} Yokota Impact Wrenches
-            </div>
-            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', fontSize: '11px', fontWeight: 700 }}>
-              <span style={{ padding: '2px 8px', borderRadius: '999px', background: '#ecfdf5', color: '#065f46', border: '1px solid #a7f3d0' }}>
-                {greenTools} OK
-              </span>
-              <span style={{ padding: '2px 8px', borderRadius: '999px', background: '#fefce8', color: '#854d0e', border: '1px solid #fde047' }}>
-                {yellowTools} Warning (≥{consecutiveReq})
-              </span>
-              <span style={{ padding: '2px 8px', borderRadius: '999px', background: '#fef2f2', color: '#991b1b', border: '1px solid #fca5a5' }}>
-                {redTools} Critical (≥{consecutiveReq})
-              </span>
-            </div>
-          </div>
+      {/* 1. Header Row with Multi-Select Brand Filter Dropdown (Top-Right) */}
+      <div style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        flexWrap: 'wrap',
+        gap: '12px',
+        marginBottom: '16px'
+      }}>
+        <div>
+          <h2 style={{ fontSize: '18px', fontWeight: 800, color: 'var(--text-primary)' }}>
+            Plant Tool Overview
+          </h2>
+          <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
+            {hasSuccessfulPullToday
+              ? 'Live tool health based on today’s data pull and per-tool Warning / Critical / Consecutive (N) limits.'
+              : 'Awaiting today’s first successful data pull. Offline status activates automatically after pull completes.'}
+          </p>
         </div>
 
-        {/* Active Open Alerts KPI */}
-        <div className="card" style={{ borderLeft: '4px solid #f59e0b', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-            <div>
-              <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-                Active Open Alerts
-              </span>
-              <div style={{ fontSize: '34px', fontWeight: 800, color: '#b45309', marginTop: '6px' }}>
-                {openAlerts}
-                <span style={{ fontSize: '13px', fontWeight: 500, color: 'var(--text-muted)', marginLeft: '6px' }}>
-                  requiring action
-                </span>
-              </div>
-            </div>
-            <div style={{ padding: '10px', borderRadius: '10px', background: 'var(--accent-amber-light)', color: 'var(--accent-amber-text)' }}>
-              <ShieldAlert size={20} />
-            </div>
-          </div>
-
-          <div style={{ marginTop: '14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '12px', color: 'var(--text-secondary)' }}>
-            <span>Acknowledged: <strong>{ackAlerts}</strong></span>
-            <button
-              type="button"
-              onClick={() => onNavigateTab('alerts')}
-              style={{ background: 'none', border: 'none', color: 'var(--accent-blue)', fontWeight: 600, fontSize: '12px', cursor: 'pointer' }}
-            >
-              Open Tracker →
-            </button>
-          </div>
-        </div>
-
-        {/* Production Judgement Summary Pie Chart Beside KPI Cards */}
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
-            <h3 style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text-primary)' }}>
-              Production Judgement Summary (OK vs NG)
-            </h3>
-            <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-              Shift Total: {totalOps} Tightenings
+        <div className="brand-dropdown-wrap" ref={dropdownRef}>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => setDropdownOpen(prev => !prev)}
+            style={{
+              minWidth: '175px',
+              justifyContent: 'space-between',
+              fontWeight: 600,
+              borderColor: dropdownOpen ? 'var(--accent-blue)' : 'var(--border-color)'
+            }}
+            aria-expanded={dropdownOpen}
+            aria-haspopup="listbox"
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
+              <Filter size={14} color="var(--accent-blue)" />
+              <span>{dropdownLabel}</span>
             </span>
+            <ChevronDown size={15} style={{ transform: dropdownOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s ease' }} />
+          </button>
+
+          {dropdownOpen && (
+            <div className="brand-dropdown-menu" role="listbox" aria-multiselectable="true">
+              <button
+                type="button"
+                className="brand-dropdown-option"
+                onClick={toggleAll}
+              >
+                <input
+                  type="checkbox"
+                  checked={isAllSelected}
+                  readOnly
+                  style={{ accentColor: 'var(--accent-blue)', width: '15px', height: '15px', cursor: 'pointer' }}
+                />
+                <span>ALL</span>
+              </button>
+
+              <div style={{ height: '1px', background: 'var(--border-color)', margin: '4px 6px' }} />
+
+              {ALL_BRANDS.map(brand => (
+                <button
+                  key={brand}
+                  type="button"
+                  className="brand-dropdown-option"
+                  onClick={() => toggleBrand(brand)}
+                >
+                  <input
+                    type="checkbox"
+                    checked={selectedBrands.includes(brand)}
+                    readOnly
+                    style={{ accentColor: 'var(--accent-blue)', width: '15px', height: '15px', cursor: 'pointer' }}
+                  />
+                  <span>{brand}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* 2. Five KPI Cards in a Single Row */}
+      <div className="home-kpi-row-5">
+        {/* TOTAL */}
+        <div className="card" style={{ borderLeft: '4px solid #2563eb', padding: '18px 20px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+            <div>
+              <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                Total
+              </span>
+              <div style={{ fontSize: '32px', fontWeight: 800, color: '#1d4ed8', marginTop: '4px' }}>
+                {counts.total}
+              </div>
+            </div>
+            <div style={{ padding: '9px', borderRadius: '10px', background: '#eff6ff', color: '#2563eb' }}>
+              <Wrench size={18} />
+            </div>
           </div>
+          <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '8px' }}>
+            Selected tools
+          </div>
+        </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', height: '140px', gap: '14px' }}>
-            <div style={{ flex: 1, height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              {hasPieData ? (
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={activePieData}
-                      innerRadius={0}
-                      outerRadius={58}
-                      paddingAngle={activePieData.length > 1 ? 2 : 0}
-                      dataKey="value"
-                    >
-                      {activePieData.map((entry, index) => (
-                        <Cell key={`cell-${index}`} fill={entry.color} />
-                      ))}
-                    </Pie>
-                    <Tooltip
-                      formatter={(val, name, item) => [`${val} cycles (${item.payload.percentage}%)`, name]}
-                      contentStyle={{ background: '#ffffff', borderRadius: '8px', border: '1px solid var(--border-color)' }}
-                    />
-                  </PieChart>
-                </ResponsiveContainer>
-              ) : (
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)' }}>
-                  <div style={{
-                    width: '108px',
-                    height: '108px',
-                    borderRadius: '50%',
-                    border: '12px solid var(--bg-subtle)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    justifyContent: 'center'
-                  }}>
-                    <span style={{ fontSize: '18px', fontWeight: 800, color: 'var(--text-primary)' }}>0</span>
-                    <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>No Data Yet</span>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div style={{ width: '175px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: '#10b981' }} />
-                  <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-primary)' }}>OK Tightening</span>
-                </div>
-                <div style={{ fontSize: '16px', fontWeight: 700, color: 'var(--accent-green-text)', marginLeft: '18px' }}>
-                  {okCount} ({okPct}%)
-                </div>
-              </div>
-
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: '#ef4444' }} />
-                  <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-primary)' }}>NG Deviation</span>
-                </div>
-                <div style={{ fontSize: '16px', fontWeight: 700, color: 'var(--accent-red-text)', marginLeft: '18px' }}>
-                  {ngCount} ({ngPct}%)
-                </div>
+        {/* OK */}
+        <div className="card" style={{ borderLeft: '4px solid #10b981', padding: '18px 20px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+            <div>
+              <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                OK
+              </span>
+              <div style={{ fontSize: '32px', fontWeight: 800, color: '#047857', marginTop: '4px' }}>
+                {counts.ok}
               </div>
             </div>
+            <div style={{ padding: '9px', borderRadius: '10px', background: '#ecfdf5', color: '#059669' }}>
+              <CheckCircle2 size={18} />
+            </div>
+          </div>
+          <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '8px' }}>
+            Normal pulse readings
+          </div>
+        </div>
+
+        {/* WARNING */}
+        <div className="card" style={{ borderLeft: '4px solid #eab308', padding: '18px 20px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+            <div>
+              <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                Warning
+              </span>
+              <div style={{ fontSize: '32px', fontWeight: 800, color: '#b45309', marginTop: '4px' }}>
+                {counts.warning}
+              </div>
+            </div>
+            <div style={{ padding: '9px', borderRadius: '10px', background: '#fefce8', color: '#ca8a04' }}>
+              <AlertTriangle size={18} />
+            </div>
+          </div>
+          <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '8px' }}>
+            Warning limit × N consecutive
+          </div>
+        </div>
+
+        {/* CRITICAL */}
+        <div className="card" style={{ borderLeft: '4px solid #ef4444', padding: '18px 20px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+            <div>
+              <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                Critical
+              </span>
+              <div style={{ fontSize: '32px', fontWeight: 800, color: '#b91c1c', marginTop: '4px' }}>
+                {counts.critical}
+              </div>
+            </div>
+            <div style={{ padding: '9px', borderRadius: '10px', background: '#fef2f2', color: '#dc2626' }}>
+              <ShieldAlert size={18} />
+            </div>
+          </div>
+          <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '8px' }}>
+            Critical limit × N consecutive
+          </div>
+        </div>
+
+        {/* OFFLINE */}
+        <div className="card" style={{ borderLeft: '4px solid #64748b', padding: '18px 20px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+            <div>
+              <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                Offline
+              </span>
+              <div style={{ fontSize: '32px', fontWeight: 800, color: '#475569', marginTop: '4px' }}>
+                {counts.offline}
+              </div>
+            </div>
+            <div style={{ padding: '9px', borderRadius: '10px', background: '#f1f5f9', color: '#475569' }}>
+              <WifiOff size={18} />
+            </div>
+          </div>
+          <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '8px' }}>
+            No data received today
           </div>
         </div>
       </div>
 
-      {/* 2. Shop-Floor Layout Box: All Tools as Green/Yellow/Red Squares Grouped by Assembly 1, 2, 3 */}
+      {/* 3. Plant Tool Summary (Assembly 1, 2 & 3) */}
       <div className="card" style={{ marginBottom: '22px' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', marginBottom: '16px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <Layers size={18} color="var(--accent-blue)" />
             <div>
               <h3 style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text-primary)' }}>
-                Plant Tool Status Layout (Assembly 1, 2 &amp; 3)
+                Plant Tool Summary
               </h3>
               <p style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                Click any tool square to open Wrench Analysis. Hover for station, folder, latest pulse &amp; limits.
+                Click any tool box to open Wrench Analysis. Hover to see the full tool name and limits.
               </p>
             </div>
           </div>
@@ -206,21 +330,25 @@ export default function HomePage({ overview, onNavigateTab, onSelectWrench }) {
           <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap', fontSize: '12px', fontWeight: 600 }}>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: '#065f46' }}>
               <span style={{ width: '12px', height: '12px', borderRadius: '3px', background: '#ecfdf5', border: '1.5px solid #34d399' }} />
-              Green: Normal
+              Normal
             </span>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: '#854d0e' }}>
               <span style={{ width: '12px', height: '12px', borderRadius: '3px', background: '#fefce8', border: '1.5px solid #eab308' }} />
-              Yellow: ≥{consecutiveReq}× Above Warning Limit
+              Warning
             </span>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: '#991b1b' }}>
               <span style={{ width: '12px', height: '12px', borderRadius: '3px', background: '#fef2f2', border: '1.5px solid #ef4444' }} />
-              Red: ≥{consecutiveReq}× Above Critical Limit
+              Critical
+            </span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: '#475569' }}>
+              <span style={{ width: '12px', height: '12px', borderRadius: '3px', background: '#f1f5f9', border: '1.5px solid #94a3b8' }} />
+              Offline
             </span>
           </div>
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          {assembly_layouts.map(assy => (
+          {filteredLayouts.map(assy => (
             <div
               key={assy.id}
               style={{
@@ -248,6 +376,11 @@ export default function HomePage({ overview, onNavigateTab, onSelectWrench }) {
                       {assy.yellow_count} Warning
                     </span>
                   )}
+                  {assy.offline_count > 0 && (
+                    <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '6px', background: '#e2e8f0', color: '#475569' }}>
+                      {assy.offline_count} Offline
+                    </span>
+                  )}
                 </div>
 
                 <button
@@ -270,67 +403,53 @@ export default function HomePage({ overview, onNavigateTab, onSelectWrench }) {
                 </button>
               </div>
 
-              <div className="tool-square-grid">
-                {(assy.tools || []).map(tool => {
-                  const reqCount = tool.consecutive_required ?? consecutiveReq;
-                  const statusLabel =
-                    tool.status_color === 'RED'
-                      ? `CRITICAL (${tool.consecutive_critical_breaches ?? tool.consecutive_breaches}× > ${tool.critical_limit})`
-                      : tool.status_color === 'YELLOW'
-                        ? `WARNING (${tool.consecutive_warning_breaches ?? tool.consecutive_breaches}× > ${tool.warning_limit})`
-                        : 'NORMAL';
-                  const tooltipText = [
-                    `${tool.tool_name} (${tool.brand})`,
-                    `ID: ${tool.wrench_id}`,
-                    `Station: ${tool.station} • Folder: F${tool.folder} • ${tool.sub_assembly_name}`,
-                    `Warning Limit: ${tool.warning_limit} • Critical Limit: ${tool.critical_limit} pulses`,
-                    `Trigger Count: ${reqCount} consecutive cycles`,
-                    `Latest Pulse: ${tool.last_pulse !== null ? tool.last_pulse : 'No data today'}`,
-                    `Status: ${statusLabel}`
-                  ].join('\n');
+              {assy.tools.length === 0 ? (
+                <div style={{ fontSize: '12px', color: 'var(--text-muted)', padding: '10px 4px' }}>
+                  No tools match the selected brand filter in {assy.name}.
+                </div>
+              ) : (
+                <div className="tool-square-grid">
+                  {assy.tools.map(tool => {
+                    const reqCount = tool.consecutive_limit ?? tool.consecutive_required ?? 5;
+                    const statusLabel =
+                      tool.status_color === 'RED'
+                        ? `CRITICAL (${tool.consecutive_critical_breaches ?? tool.consecutive_breaches}× > ${tool.critical_limit})`
+                        : tool.status_color === 'YELLOW'
+                          ? `WARNING (${tool.consecutive_warning_breaches ?? tool.consecutive_breaches}× > ${tool.warning_limit})`
+                          : tool.status_color === 'GREY'
+                            ? 'OFFLINE (No data received today)'
+                            : 'NORMAL';
+                    const tooltipText = [
+                      `${tool.tool_name} (${tool.brand})`,
+                      `Station: ${tool.station} • ${tool.sub_assembly_name}`,
+                      `Warning Limit: ${tool.warning_limit} • Critical Limit: ${tool.critical_limit} • Consecutive (N): ${reqCount}`,
+                      `Latest Pulse: ${tool.last_pulse !== null ? tool.last_pulse : 'No data today'}`,
+                      `Status: ${statusLabel}`
+                    ].join('\n');
 
-                  return (
-                    <button
-                      key={tool.wrench_id}
-                      type="button"
-                      className={getSquareClass(tool.status_color)}
-                      title={tooltipText}
-                      onClick={() => {
-                        if (onSelectWrench) onSelectWrench(tool.wrench_id);
-                        onNavigateTab('wrench-analysis');
-                      }}
-                    >
-                      {(tool.status_color === 'YELLOW' || tool.status_color === 'RED') && tool.consecutive_breaches > 0 && (
-                        <span style={{
-                          position: 'absolute',
-                          top: '2px',
-                          right: '3px',
-                          fontSize: '9px',
-                          fontWeight: 800,
-                          lineHeight: 1
-                        }}>
-                          {tool.consecutive_breaches}x
-                        </span>
-                      )}
-                      <span style={{ fontSize: '11px', fontWeight: 800, fontFamily: 'monospace', lineHeight: 1.15 }}>
-                        F{tool.folder}
-                      </span>
-                      <span style={{ fontSize: '9px', fontWeight: 600, opacity: 0.85, maxWidth: '56px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginTop: '2px' }}>
-                        ST{tool.station}
-                      </span>
-                      <span style={{ fontSize: '8px', fontWeight: 700, opacity: 0.75, marginTop: '1px' }}>
-                        {tool.last_pulse !== null ? `${tool.last_pulse}p` : tool.line_code}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+                    return (
+                      <button
+                        key={tool.wrench_id}
+                        type="button"
+                        className={getSquareClass(tool.status_color)}
+                        title={tooltipText}
+                        onClick={() => {
+                          if (onSelectWrench) onSelectWrench(tool.wrench_id);
+                          onNavigateTab('wrench-analysis');
+                        }}
+                      >
+                        <span className="tool-square-label">{tool.tool_name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           ))}
         </div>
       </div>
 
-      {/* 3. Active Priority Alerts Tab/Panel (Bottom) */}
+      {/* 4. Active Priority Alerts Panel */}
       <div className="card">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '16px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -345,7 +464,7 @@ export default function HomePage({ overview, onNavigateTab, onSelectWrench }) {
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-          {recent_alerts.length === 0 ? (
+          {filteredAlerts.length === 0 ? (
             <div style={{
               padding: '28px 20px',
               textAlign: 'center',
@@ -354,9 +473,9 @@ export default function HomePage({ overview, onNavigateTab, onSelectWrench }) {
               color: 'var(--text-muted)',
               fontSize: '13px'
             }}>
-              No active priority alerts. Real consecutive limit breaches will appear here after live ingestion.
+              No active priority alerts{!isAllSelected ? ` for ${selectedBrands.join(', ')}` : ''}. Real consecutive limit breaches will appear here after live ingestion.
             </div>
-          ) : recent_alerts.map(alt => (
+          ) : filteredAlerts.map(alt => (
             <div
               key={alt.alert_id}
               style={{

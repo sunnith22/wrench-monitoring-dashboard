@@ -330,11 +330,11 @@ router.get('/thresholds', (req, res) => {
   }
 });
 
-// PUT update threshold for a specific tool (warning limit, critical limit, torque, email)
+// PUT update threshold for a specific tool (warning limit, critical limit, consecutive N, torque, email)
 router.put('/thresholds/:wrenchId', requireAdminAuth, (req, res) => {
   try {
     const { wrenchId } = req.params;
-    const { pulse_limit, critical_limit, warning_limit, email_trigger_enabled, target_torque, torque_min, torque_max } = req.body;
+    const { pulse_limit, critical_limit, warning_limit, consecutive_limit, email_trigger_enabled, target_torque, torque_min, torque_max } = req.body;
 
     if (pulse_limit === undefined && critical_limit === undefined) {
       return res.status(400).json({ success: false, message: 'critical_limit (or pulse_limit) is required' });
@@ -342,13 +342,13 @@ router.put('/thresholds/:wrenchId', requireAdminAuth, (req, res) => {
 
     const updated = configService.updateToolThreshold(
       wrenchId,
-      { pulse_limit, critical_limit, warning_limit, email_trigger_enabled, target_torque, torque_min, torque_max },
+      { pulse_limit, critical_limit, warning_limit, consecutive_limit, email_trigger_enabled, target_torque, torque_min, torque_max },
       req.adminUser
     );
 
     res.json({
       success: true,
-      message: `Pulse limits for ${updated.tool_name} updated (Warning: ${updated.warning_limit}, Critical: ${updated.critical_limit})!`,
+      message: `Limits for ${updated.tool_name} updated (Warning: ${updated.warning_limit}, Critical: ${updated.critical_limit}, N: ${updated.consecutive_limit})!`,
       data: updated
     });
   } catch (err) {
@@ -359,20 +359,20 @@ router.put('/thresholds/:wrenchId', requireAdminAuth, (req, res) => {
 // Bulk Update
 router.put('/thresholds-bulk', requireAdminAuth, (req, res) => {
   try {
-    const { wrenchIds, delta, warning_delta, critical_delta, pulse_limit, critical_limit, warning_limit, email_trigger_enabled } = req.body;
+    const { wrenchIds, delta, warning_delta, critical_delta, consecutive_delta, pulse_limit, critical_limit, warning_limit, consecutive_limit, email_trigger_enabled } = req.body;
     if (!Array.isArray(wrenchIds) || wrenchIds.length === 0) {
       return res.status(400).json({ success: false, message: 'wrenchIds array is required' });
     }
 
     const updated = configService.bulkUpdateThresholds(
       wrenchIds,
-      { delta, warning_delta, critical_delta, pulse_limit, critical_limit, warning_limit, email_trigger_enabled },
+      { delta, warning_delta, critical_delta, consecutive_delta, pulse_limit, critical_limit, warning_limit, consecutive_limit, email_trigger_enabled },
       req.adminUser
     );
 
     res.json({
       success: true,
-      message: `Successfully updated warning/critical pulse limits for ${updated.length} tools!`,
+      message: `Successfully updated limits for ${updated.length} tools!`,
       count: updated.length,
       data: updated
     });

@@ -11,6 +11,7 @@ const { calculateWrenchAnalytics } = require('../services/analyticsService');
 const {
   getToolThreshold,
   getToolWarningThreshold,
+  getToolConsecutiveLimit,
   getToolThresholdDetails,
   getToolChanges
 } = require('../services/configService');
@@ -30,6 +31,7 @@ router.get('/', async (req, res) => {
     default_pulse_threshold: getToolThreshold(w.wrench_id),
     critical_limit: getToolThreshold(w.wrench_id),
     warning_limit: getToolWarningThreshold(w.wrench_id),
+    consecutive_limit: getToolConsecutiveLimit(w.wrench_id),
     pulse_threshold_details: getToolThresholdDetails(w.wrench_id)
   }));
 
@@ -79,9 +81,10 @@ router.get('/:wrenchId', async (req, res) => {
       });
     }
 
-    // Retrieve live dynamic Warning & Critical limits configured by Admin
+    // Retrieve live dynamic Warning, Critical & Consecutive limits configured by Admin
     const criticalLimit = getToolThreshold(baseWrench.wrench_id);
     const warningLimit = getToolWarningThreshold(baseWrench.wrench_id);
+    const consecutiveLimit = getToolConsecutiveLimit(baseWrench.wrench_id);
     const thresholdDetails = getToolThresholdDetails(baseWrench.wrench_id);
     const retentionCutoffIso = getRetentionCutoffKeys().iso;
     const todayIso = getSystemDateKeys().iso;
@@ -93,6 +96,7 @@ router.get('/:wrenchId', async (req, res) => {
       default_pulse_threshold: criticalLimit,
       critical_limit: criticalLimit,
       warning_limit: warningLimit,
+      consecutive_limit: consecutiveLimit,
       pulse_threshold_details: thresholdDetails,
       approved_torque_target: thresholdDetails?.target_torque ?? baseWrench.approved_torque_target,
       approved_torque_min: thresholdDetails?.torque_min ?? baseWrench.approved_torque_min,

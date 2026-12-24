@@ -3,7 +3,7 @@ const router = express.Router();
 const { ALL_WRENCH_ASSETS, ASSEMBLIES_METADATA } = require('../data/wrenchCatalog');
 const { localFallbackCycles, getPostgresStatus, getSqlTimeHelpers, query } = require('../config/postgresDB');
 const { getSystemDateKeys, extractDateIso, formatLocalTimestamp, addDaysIso } = require('../utils/dateUtils');
-const { getToolThresholdDetails, getLatestToolChangeMap, getConsecutiveBreachCount } = require('../services/configService');
+const { getToolThresholdDetails, getLatestToolChangeMap } = require('../services/configService');
 
 // In-Memory store for active alert records (starts empty; populated strictly from real breaches)
 const inMemoryAlerts = [];
@@ -112,11 +112,21 @@ router.get('/', async (req, res) => {
     rowsByStationFolder.get(sfKey).push(r);
   }
 
+  let hasSuccessfulPullToday = totalOperations > 0;
+  if (!hasSuccessfulPullToday) {
+    try {
+      const { getSyncStatus } = require('../services/shiftSyncWorker');
+      if (getSyncStatus()?.hasSuccessfulPullToday) {
+        hasSuccessfulPullToday = true;
+      }
+    } catch (e) {}
+  }
+
   const latestChanges = getLatestToolChangeMap();
-  const consecutiveRequired = getConsecutiveBreachCount();
   let greenTools = 0;
   let yellowTools = 0;
   let redTools = 0;
+  let offlineTools = 0;
 
   const assemblyLayouts = ASSEMBLIES_METADATA.map(assy => {
     const assyTools = ALL_WRENCH_ASSETS.filter(w => w.assembly_id === assy.id);
@@ -127,11 +137,13 @@ router.get('/', async (req, res) => {
     let assyGreen = 0;
     let assyYellow = 0;
     let assyRed = 0;
+    let assyOffline = 0;
 
     const tools = assyTools.map(w => {
       const details = getToolThresholdDetails(w.wrench_id);
       const criticalLimit = details?.critical_limit ?? details?.pulse_limit ?? w.default_pulse_threshold ?? 25;
       const warningLimit = details?.warning_limit ?? Math.max(1, criticalLimit - 3);
+      const toolConsecutiveRequired = Math.max(1, parseInt(details?.consecutive_limit, 10) || 5);
 
       const sfKey = `${w.station || ''}||${w.folder || ''}`;
       const wRows = rowsByWrench.get(w.wrench_id) || rowsByStationFolder.get(sfKey) || [];
@@ -164,17 +176,23 @@ router.get('/', async (req, res) => {
         }
       }
 
-      // Red if >= n consecutive pulses exceed Critical Limit,
-      // Yellow if >= n consecutive pulses exceed Warning Limit,
-      // Green otherwise.
+      // Priority order:
+      // 1. GREY (OFFLINE) if a successful pull happened today and this tool has 0 cycles today
+      // 2. RED (CRITICAL) if >= N consecutive pulses exceed Critical Limit (priority over Warning)
+      // 3. YELLOW (WARNING) if >= N consecutive pulses exceed Warning Limit
+      // 4. GREEN (OK) otherwise
       let statusColor = 'GREEN';
       let consecutiveBreaches = 0;
-      if (consecutiveCritical >= consecutiveRequired) {
+      if (hasSuccessfulPullToday && wRows.length === 0) {
+        statusColor = 'GREY';
+        assyOffline++;
+        offlineTools++;
+      } else if (consecutiveCritical >= toolConsecutiveRequired) {
         statusColor = 'RED';
         consecutiveBreaches = consecutiveCritical;
         assyRed++;
         redTools++;
-      } else if (consecutiveWarning >= consecutiveRequired) {
+      } else if (consecutiveWarning >= toolConsecutiveRequired) {
         statusColor = 'YELLOW';
         consecutiveBreaches = consecutiveWarning;
         assyYellow++;
@@ -196,10 +214,12 @@ router.get('/', async (req, res) => {
         sub_assembly_id: w.sub_assembly_id,
         sub_assembly_name: w.sub_assembly_name,
         status_color: statusColor,
+        is_offline: statusColor === 'GREY',
         consecutive_breaches: consecutiveBreaches,
         consecutive_warning_breaches: consecutiveWarning,
         consecutive_critical_breaches: consecutiveCritical,
-        consecutive_required: consecutiveRequired,
+        consecutive_limit: toolConsecutiveRequired,
+        consecutive_required: toolConsecutiveRequired,
         total_cycles_today: wRows.length,
         last_pulse: lastCycle ? Number(lastCycle.pulse_count || 0) : null,
         last_time: lastCycle ? formatLocalTimestamp(lastCycle.tightening_time) : null,
@@ -218,6 +238,7 @@ router.get('/', async (req, res) => {
       green_count: assyGreen,
       yellow_count: assyYellow,
       red_count: assyRed,
+      offline_count: assyOffline,
       tools
     };
   });
@@ -259,7 +280,8 @@ router.get('/', async (req, res) => {
       green_tools: greenTools,
       yellow_tools: yellowTools,
       red_tools: redTools,
-      consecutive_required: consecutiveRequired
+      offline_tools: offlineTools,
+      has_successful_pull_today: hasSuccessfulPullToday
     },
 
     judgement_donut: [
@@ -279,7 +301,14 @@ router.get('/', async (req, res) => {
 
     assembly_layouts: assemblyLayouts,
     assembly_cards: assemblyCards,
-    recent_alerts: inMemoryAlerts.filter(a => a.status !== 'CLOSED').slice(0, 5)
+    recent_alerts: inMemoryAlerts
+      .filter(a => a.status !== 'CLOSED')
+      .map(a => {
+        if (a.brand) return a;
+        const asset = ALL_WRENCH_ASSETS.find(w => w.wrench_id === a.wrench_id);
+        return { ...a, brand: asset?.brand || (String(a.wrench_id || '').startsWith('YOKOTA') ? 'YOKOTA' : 'URYU') };
+      })
+      .slice(0, 20)
   });
 });
 

@@ -5,17 +5,21 @@ const { getSystemDateKeys, extractDateIso } = require('../utils/dateUtils');
 
 const CONFIG_FILE_PATH = path.join(__dirname, '../data/runtimeConfig.json');
 const DEFAULT_WARNING_OFFSET = 3;
+const DEFAULT_CONSECUTIVE_LIMIT = Math.max(1, parseInt(process.env.ALERT_CONSECUTIVE_CYCLES || '5', 10) || 5);
 
 function computeDefaultWarningLimit(criticalLimit) {
   return Math.max(1, Number(criticalLimit || 25) - DEFAULT_WARNING_OFFSET);
 }
 
-function normalizeToolThresholds(entry, fallbackCritical = 25) {
+function normalizeToolThresholds(entry, fallbackCritical = 25, fallbackConsecutive = DEFAULT_CONSECUTIVE_LIMIT) {
   const critical = Math.max(2, parseInt(entry?.pulse_limit ?? entry?.critical_limit ?? fallbackCritical, 10) || fallbackCritical);
   let warning = parseInt(entry?.warning_limit ?? computeDefaultWarningLimit(critical), 10);
   if (isNaN(warning) || warning < 1) warning = computeDefaultWarningLimit(critical);
   if (warning >= critical) warning = Math.max(1, critical - 1);
-  return { warning, critical };
+  let consecutive = parseInt(entry?.consecutive_limit ?? fallbackConsecutive, 10);
+  if (isNaN(consecutive) || consecutive < 1) consecutive = fallbackConsecutive;
+  if (consecutive > 100) consecutive = 100;
+  return { warning, critical, consecutive };
 }
 
 // Default initial schedule based on TNGA production line breaks
@@ -78,6 +82,7 @@ function loadConfig() {
         pulse_limit: defCritical,
         critical_limit: defCritical,
         warning_limit: defWarning,
+        consecutive_limit: DEFAULT_CONSECUTIVE_LIMIT,
         target_torque: tool.approved_torque_target || 22.0,
         email_trigger_enabled: true,
         updated_at: new Date().toISOString(),
@@ -115,6 +120,11 @@ function loadConfig() {
       }
     }
 
+    const globalDefaultConsecutive = Math.max(
+      1,
+      parseInt(inMemoryConfig?.emailConfig?.consecutiveBreachCount ?? DEFAULT_CONSECUTIVE_LIMIT, 10) || DEFAULT_CONSECUTIVE_LIMIT
+    );
+
     for (const tool of ALL_WRENCH_ASSETS) {
       const existing = inMemoryConfig.thresholds[tool.wrench_id];
       const defCritical = Math.max(2, tool.default_pulse_threshold || 25);
@@ -131,6 +141,7 @@ function loadConfig() {
           pulse_limit: defCritical,
           critical_limit: defCritical,
           warning_limit: defWarning,
+          consecutive_limit: globalDefaultConsecutive,
           target_torque: tool.approved_torque_target || 22.0,
           email_trigger_enabled: true,
           updated_at: new Date().toISOString(),
@@ -142,11 +153,17 @@ function loadConfig() {
           delete existing.pulse_lower_limit;
           updated = true;
         }
-        const { warning, critical } = normalizeToolThresholds(existing, defCritical);
-        if (existing.pulse_limit !== critical || existing.critical_limit !== critical || existing.warning_limit !== warning) {
+        const { warning, critical, consecutive } = normalizeToolThresholds(existing, defCritical, globalDefaultConsecutive);
+        if (
+          existing.pulse_limit !== critical ||
+          existing.critical_limit !== critical ||
+          existing.warning_limit !== warning ||
+          existing.consecutive_limit !== consecutive
+        ) {
           existing.pulse_limit = critical;
           existing.critical_limit = critical;
           existing.warning_limit = warning;
+          existing.consecutive_limit = consecutive;
           updated = true;
         }
         // Keep metadata synced if catalog tool names/folders/stations updated
@@ -272,22 +289,32 @@ function getToolWarningThreshold(wrenchId) {
   const entry = config.thresholds?.[wrenchId];
   const tool = ALL_WRENCH_ASSETS.find(w => w.wrench_id === wrenchId);
   const defCritical = tool ? Math.max(2, tool.default_pulse_threshold || 25) : 25;
-  return normalizeToolThresholds(entry, defCritical).warning;
+  return normalizeToolThresholds(entry, defCritical, getConsecutiveBreachCount()).warning;
+}
+
+function getToolConsecutiveLimit(wrenchId) {
+  const config = loadConfig();
+  const entry = config.thresholds?.[wrenchId];
+  const tool = ALL_WRENCH_ASSETS.find(w => w.wrench_id === wrenchId);
+  const defCritical = tool ? Math.max(2, tool.default_pulse_threshold || 25) : 25;
+  return normalizeToolThresholds(entry, defCritical, getConsecutiveBreachCount()).consecutive;
 }
 
 function getToolThresholdDetails(wrenchId) {
   const config = loadConfig();
   const tool = ALL_WRENCH_ASSETS.find(w => w.wrench_id === wrenchId);
   const defCritical = tool ? Math.max(2, tool.default_pulse_threshold || 25) : 25;
+  const fallbackConsecutive = getConsecutiveBreachCount();
   if (config.thresholds && config.thresholds[wrenchId]) {
     const entry = config.thresholds[wrenchId];
-    const { warning, critical } = normalizeToolThresholds(entry, defCritical);
+    const { warning, critical, consecutive } = normalizeToolThresholds(entry, defCritical, fallbackConsecutive);
     const { pulse_lower_limit: _ignored, ...rest } = entry;
     return {
       ...rest,
       pulse_limit: critical,
       critical_limit: critical,
-      warning_limit: warning
+      warning_limit: warning,
+      consecutive_limit: consecutive
     };
   }
   return {
@@ -299,6 +326,7 @@ function getToolThresholdDetails(wrenchId) {
     pulse_limit: defCritical,
     critical_limit: defCritical,
     warning_limit: computeDefaultWarningLimit(defCritical),
+    consecutive_limit: fallbackConsecutive,
     email_trigger_enabled: true
   };
 }
@@ -309,7 +337,7 @@ function getAllThresholds() {
 
 function updateToolThreshold(
   wrenchId,
-  { pulse_limit, critical_limit, warning_limit, email_trigger_enabled, target_torque, torque_min, torque_max },
+  { pulse_limit, critical_limit, warning_limit, consecutive_limit, email_trigger_enabled, target_torque, torque_min, torque_max },
   user = 'Admin'
 ) {
   const config = loadConfig();
@@ -318,7 +346,11 @@ function updateToolThreshold(
   }
 
   const entry = config.thresholds[wrenchId];
-  const { warning: oldWarning, critical: oldCritical } = normalizeToolThresholds(entry);
+  const { warning: oldWarning, critical: oldCritical, consecutive: oldConsecutive } = normalizeToolThresholds(
+    entry,
+    25,
+    getConsecutiveBreachCount()
+  );
 
   const rawCritical = critical_limit !== undefined && critical_limit !== null && critical_limit !== ''
     ? critical_limit
@@ -344,10 +376,19 @@ function updateToolThreshold(
     newWarning = Math.max(1, newCritical - 1);
   }
 
+  let newConsecutive = oldConsecutive;
+  if (consecutive_limit !== undefined && consecutive_limit !== null && consecutive_limit !== '') {
+    newConsecutive = parseInt(consecutive_limit, 10);
+    if (isNaN(newConsecutive) || newConsecutive < 1 || newConsecutive > 100) {
+      throw new Error('Consecutive limit (N) must be an integer between 1 and 100');
+    }
+  }
+
   delete entry.pulse_lower_limit;
   entry.pulse_limit = newCritical;
   entry.critical_limit = newCritical;
   entry.warning_limit = newWarning;
+  entry.consecutive_limit = newConsecutive;
 
   if (email_trigger_enabled !== undefined) {
     entry.email_trigger_enabled = Boolean(email_trigger_enabled);
@@ -369,7 +410,7 @@ function updateToolThreshold(
   const toolName = entry.tool_name || wrenchId;
   recordAudit(
     'UPDATE_THRESHOLD',
-    `Changed limits for ${toolName} (${wrenchId}): warning ${oldWarning} -> ${newWarning}, critical ${oldCritical} -> ${newCritical}${target_torque ? `, target torque -> ${target_torque} N·m` : ''}`,
+    `Changed limits for ${toolName} (${wrenchId}): warning ${oldWarning} -> ${newWarning}, critical ${oldCritical} -> ${newCritical}, N ${oldConsecutive} -> ${newConsecutive}${target_torque ? `, target torque -> ${target_torque} N·m` : ''}`,
     user
   );
   saveConfigToDisk();
@@ -379,10 +420,11 @@ function updateToolThreshold(
 
 function bulkUpdateThresholds(
   wrenchIds,
-  { delta, warning_delta, critical_delta, pulse_limit, critical_limit, warning_limit, email_trigger_enabled },
+  { delta, warning_delta, critical_delta, consecutive_delta, pulse_limit, critical_limit, warning_limit, consecutive_limit, email_trigger_enabled },
   user = 'Admin'
 ) {
   const config = loadConfig();
+  const fallbackConsecutive = getConsecutiveBreachCount();
   const updated = [];
 
   for (const wrenchId of wrenchIds) {
@@ -390,9 +432,14 @@ function bulkUpdateThresholds(
       config.thresholds[wrenchId] = getToolThresholdDetails(wrenchId);
     }
     const item = config.thresholds[wrenchId];
-    const { warning: curWarning, critical: curCritical } = normalizeToolThresholds(item);
+    const { warning: curWarning, critical: curCritical, consecutive: curConsecutive } = normalizeToolThresholds(
+      item,
+      25,
+      fallbackConsecutive
+    );
     let nextCritical = curCritical;
     let nextWarning = curWarning;
+    let nextConsecutive = curConsecutive;
 
     const explicitCritical = critical_limit !== undefined && critical_limit !== null ? critical_limit : pulse_limit;
     const critShift = critical_delta !== undefined ? critical_delta : delta;
@@ -411,10 +458,17 @@ function bulkUpdateThresholds(
       nextWarning = Math.max(1, nextCritical - 1);
     }
 
+    if (consecutive_limit !== undefined && consecutive_limit !== null) {
+      nextConsecutive = Math.max(1, Math.min(100, parseInt(consecutive_limit, 10) || curConsecutive));
+    } else if (consecutive_delta !== undefined) {
+      nextConsecutive = Math.max(1, Math.min(100, curConsecutive + parseInt(consecutive_delta, 10)));
+    }
+
     delete item.pulse_lower_limit;
     item.pulse_limit = nextCritical;
     item.critical_limit = nextCritical;
     item.warning_limit = nextWarning;
+    item.consecutive_limit = nextConsecutive;
 
     if (email_trigger_enabled !== undefined) {
       item.email_trigger_enabled = Boolean(email_trigger_enabled);
@@ -424,7 +478,7 @@ function bulkUpdateThresholds(
     updated.push(item);
   }
 
-  recordAudit('BULK_UPDATE_THRESHOLDS', `Bulk updated warning/critical pulse limits for ${updated.length} tools`, user);
+  recordAudit('BULK_UPDATE_THRESHOLDS', `Bulk updated warning/critical/consecutive pulse limits for ${updated.length} tools`, user);
   saveConfigToDisk();
   return updated;
 }
@@ -581,6 +635,7 @@ module.exports = {
   deleteScheduleWindow,
   getToolThreshold,
   getToolWarningThreshold,
+  getToolConsecutiveLimit,
   getToolThresholdDetails,
   getAllThresholds,
   updateToolThreshold,

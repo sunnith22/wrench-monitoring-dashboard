@@ -167,17 +167,16 @@ body {
   }
 }
 
-.home-top-row {
+.home-kpi-row-5 {
   display: grid;
-  grid-template-columns: 1fr;
-  gap: 18px;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 16px;
   margin-bottom: 22px;
 }
 
-@media (min-width: 1024px) {
-  .home-top-row {
-    grid-template-columns: minmax(220px, 1fr) minmax(220px, 1fr) minmax(360px, 1.75fr);
-    align-items: stretch;
+@media (min-width: 1100px) {
+  .home-kpi-row-5 {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
   }
 }
 
@@ -188,19 +187,32 @@ body {
 }
 
 .tool-square {
-  width: 64px;
-  height: 64px;
+  width: 112px;
+  height: 62px;
   border-radius: 8px;
   border: 1.5px solid transparent;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   position: relative;
   transition: transform 0.14s ease, box-shadow 0.14s ease;
-  padding: 4px;
+  padding: 6px 8px;
   text-align: center;
+  overflow: hidden;
+  font-family: inherit;
+}
+
+.tool-square-label {
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  word-break: break-word;
 }
 
 .tool-square:hover {
@@ -224,6 +236,52 @@ body {
   background: #fef2f2;
   border-color: #ef4444;
   color: #991b1b;
+}
+
+.tool-square-grey {
+  background: #f1f5f9;
+  border-color: #94a3b8;
+  color: #475569;
+}
+
+/* Brand multi-select dropdown */
+.brand-dropdown-wrap {
+  position: relative;
+  display: inline-block;
+}
+
+.brand-dropdown-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 195px;
+  background: #ffffff;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  box-shadow: var(--shadow-lg);
+  padding: 6px;
+  z-index: 60;
+}
+
+.brand-dropdown-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
+}
+
+.brand-dropdown-option:hover {
+  background: var(--bg-subtle);
 }
 
 /* Buttons */
