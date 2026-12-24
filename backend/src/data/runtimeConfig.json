@@ -5,7 +5,7 @@
       "name": "Morning Tea Break",
       "startTime": "10:00",
       "endTime": "10:10",
-      "enabled": false,
+      "enabled": true,
       "description": "Line paused for morning tea break. Covers 07:45 - 10:00 production block."
     },
     {
@@ -21,7 +21,7 @@
       "name": "Afternoon Tea Break",
       "startTime": "15:00",
       "endTime": "15:10",
-      "enabled": false,
+      "enabled": true,
       "description": "Line paused for afternoon tea break. Covers 13:30 - 15:00 production block."
     },
     {
@@ -29,7 +29,7 @@
       "name": "Shift End Wrap-up",
       "startTime": "16:40",
       "endTime": "16:45",
-      "enabled": false,
+      "enabled": true,
       "description": "Shift 1 wrap-up before handover. Covers 15:10 - 16:40 production block."
     }
   ],
@@ -1043,14 +1043,70 @@
   "emailConfig": {
     "enabled": true,
     "recipients": [
-      "sunnith.g@toyota.com"
+      "prashanth.mm@tiei.toyota-industries.com",
+      "g.sunnith@tiei.toyota-industries.com"
     ],
     "cooldownMinutes": 10,
     "sendOnWarning": true,
     "sendOnCritical": true,
-    "consecutiveBreachCount": 5
+    "consecutiveBreachCount": 5,
+    "smtp": {
+      "host": "smtp.office365.com",
+      "port": 587,
+      "secure": false,
+      "from": "\"TNGA Pulse Alert System\" <no-reply@toyota-tnga.com>"
+    }
   },
   "auditLogs": [
+    {
+      "id": "aud_1798086231347_mltu",
+      "action": "MANUAL_SYNC_TRIGGERED",
+      "details": "Manual data extraction initiated via Admin Portal",
+      "user": "admin",
+      "timestamp": "2026-12-24T04:23:51.347Z"
+    },
+    {
+      "id": "aud_1798083757530_qdc2",
+      "action": "TEST_EMAIL_SENT",
+      "details": "Sent test alert email to g.sunnith@tiei.toyota-industries.com",
+      "user": "admin",
+      "timestamp": "2026-12-24T03:42:37.530Z"
+    },
+    {
+      "id": "aud_1798082407044_0x77",
+      "action": "UPDATE_EMAIL_CONFIG",
+      "details": "Updated email alert settings (2 recipients, cooldown: 10m, continuous breach frequency: 5 cycles)",
+      "user": "admin",
+      "timestamp": "2026-12-24T03:20:07.044Z"
+    },
+    {
+      "id": "aud_1798082239281_263x",
+      "action": "MANUAL_SYNC_TRIGGERED",
+      "details": "Manual data extraction initiated via Admin Portal",
+      "user": "admin",
+      "timestamp": "2026-12-24T03:17:19.282Z"
+    },
+    {
+      "id": "aud_1798082078515_mhby",
+      "action": "UPDATE_WINDOW",
+      "details": "Updated window \"Afternoon Tea Break\" (15:00 - 15:10)",
+      "user": "admin",
+      "timestamp": "2026-12-24T03:14:38.515Z"
+    },
+    {
+      "id": "aud_1798082076559_um02",
+      "action": "UPDATE_WINDOW",
+      "details": "Updated window \"Shift End Wrap-up\" (16:40 - 16:45)",
+      "user": "admin",
+      "timestamp": "2026-12-24T03:14:36.559Z"
+    },
+    {
+      "id": "aud_1798082075369_d8qy",
+      "action": "UPDATE_WINDOW",
+      "details": "Updated window \"Morning Tea Break\" (10:00 - 10:10)",
+      "user": "admin",
+      "timestamp": "2026-12-24T03:14:35.369Z"
+    },
     {
       "id": "aud_1797474405747_fgmc",
       "action": "MANUAL_SYNC_TRIGGERED",
