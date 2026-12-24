@@ -135,18 +135,18 @@ export default function HomePage({ overview, onNavigateTab, onSelectWrench }) {
         alignItems: 'center',
         justifyContent: 'space-between',
         flexWrap: 'wrap',
-        gap: '12px',
-        marginBottom: '16px'
+        gap: '10px',
+        marginBottom: '10px'
       }}>
-        <div>
-          <h2 style={{ fontSize: '18px', fontWeight: 800, color: 'var(--text-primary)' }}>
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: '10px', flexWrap: 'wrap' }}>
+          <h2 style={{ fontSize: '16px', fontWeight: 800, color: 'var(--text-primary)' }}>
             Plant Tool Overview
           </h2>
-          <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
+          <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
             {hasSuccessfulPullToday
-              ? 'Live tool health based on today’s data pull and per-tool Warning / Critical / Consecutive (N) limits.'
-              : 'Awaiting today’s first successful data pull. Offline status activates automatically after pull completes.'}
-          </p>
+              ? 'Live status based on today’s data pull and per-tool Warning / Critical / N limits'
+              : 'Awaiting today’s first successful data pull'}
+          </span>
         </div>
 
         <div className="brand-dropdown-wrap" ref={dropdownRef}>
@@ -155,7 +155,9 @@ export default function HomePage({ overview, onNavigateTab, onSelectWrench }) {
             className="btn btn-secondary"
             onClick={() => setDropdownOpen(prev => !prev)}
             style={{
-              minWidth: '175px',
+              minWidth: '160px',
+              padding: '5px 12px',
+              fontSize: '12px',
               justifyContent: 'space-between',
               fontWeight: 600,
               borderColor: dropdownOpen ? 'var(--accent-blue)' : 'var(--border-color)'
@@ -163,11 +165,11 @@ export default function HomePage({ overview, onNavigateTab, onSelectWrench }) {
             aria-expanded={dropdownOpen}
             aria-haspopup="listbox"
           >
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
-              <Filter size={14} color="var(--accent-blue)" />
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+              <Filter size={13} color="var(--accent-blue)" />
               <span>{dropdownLabel}</span>
             </span>
-            <ChevronDown size={15} style={{ transform: dropdownOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s ease' }} />
+            <ChevronDown size={14} style={{ transform: dropdownOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s ease' }} />
           </button>
 
           {dropdownOpen && (
@@ -209,175 +211,163 @@ export default function HomePage({ overview, onNavigateTab, onSelectWrench }) {
         </div>
       </div>
 
-      {/* 2. Five KPI Cards in a Single Row */}
+      {/* 2. Five Compact KPI Cards in a Single Row */}
       <div className="home-kpi-row-5">
         {/* TOTAL */}
-        <div className="card" style={{ borderLeft: '4px solid #2563eb', padding: '18px 20px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-            <div>
-              <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-                Total
-              </span>
-              <div style={{ fontSize: '32px', fontWeight: 800, color: '#1d4ed8', marginTop: '4px' }}>
-                {counts.total}
-              </div>
+        <div className="card home-kpi-card" style={{ borderLeft: '4px solid #2563eb', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+          <div>
+            <span style={{ fontSize: '10px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.3px' }}>
+              Total
+            </span>
+            <div style={{ fontSize: '24px', fontWeight: 800, color: '#1d4ed8', lineHeight: 1.1, marginTop: '2px' }}>
+              {counts.total}
             </div>
-            <div style={{ padding: '9px', borderRadius: '10px', background: '#eff6ff', color: '#2563eb' }}>
-              <Wrench size={18} />
+            <div style={{ fontSize: '10px', color: 'var(--text-secondary)', marginTop: '2px' }}>
+              Selected tools
             </div>
           </div>
-          <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '8px' }}>
-            Selected tools
+          <div style={{ padding: '7px', borderRadius: '8px', background: '#eff6ff', color: '#2563eb', flexShrink: 0 }}>
+            <Wrench size={16} />
           </div>
         </div>
 
         {/* OK */}
-        <div className="card" style={{ borderLeft: '4px solid #10b981', padding: '18px 20px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-            <div>
-              <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-                OK
-              </span>
-              <div style={{ fontSize: '32px', fontWeight: 800, color: '#047857', marginTop: '4px' }}>
-                {counts.ok}
-              </div>
+        <div className="card home-kpi-card" style={{ borderLeft: '4px solid #10b981', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+          <div>
+            <span style={{ fontSize: '10px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.3px' }}>
+              OK
+            </span>
+            <div style={{ fontSize: '24px', fontWeight: 800, color: '#047857', lineHeight: 1.1, marginTop: '2px' }}>
+              {counts.ok}
             </div>
-            <div style={{ padding: '9px', borderRadius: '10px', background: '#ecfdf5', color: '#059669' }}>
-              <CheckCircle2 size={18} />
+            <div style={{ fontSize: '10px', color: 'var(--text-secondary)', marginTop: '2px' }}>
+              Normal readings
             </div>
           </div>
-          <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '8px' }}>
-            Normal pulse readings
+          <div style={{ padding: '7px', borderRadius: '8px', background: '#ecfdf5', color: '#059669', flexShrink: 0 }}>
+            <CheckCircle2 size={16} />
           </div>
         </div>
 
         {/* WARNING */}
-        <div className="card" style={{ borderLeft: '4px solid #eab308', padding: '18px 20px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-            <div>
-              <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-                Warning
-              </span>
-              <div style={{ fontSize: '32px', fontWeight: 800, color: '#b45309', marginTop: '4px' }}>
-                {counts.warning}
-              </div>
+        <div className="card home-kpi-card" style={{ borderLeft: '4px solid #eab308', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+          <div>
+            <span style={{ fontSize: '10px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.3px' }}>
+              Warning
+            </span>
+            <div style={{ fontSize: '24px', fontWeight: 800, color: '#b45309', lineHeight: 1.1, marginTop: '2px' }}>
+              {counts.warning}
             </div>
-            <div style={{ padding: '9px', borderRadius: '10px', background: '#fefce8', color: '#ca8a04' }}>
-              <AlertTriangle size={18} />
+            <div style={{ fontSize: '10px', color: 'var(--text-secondary)', marginTop: '2px' }}>
+              Warn × N consec.
             </div>
           </div>
-          <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '8px' }}>
-            Warning limit × N consecutive
+          <div style={{ padding: '7px', borderRadius: '8px', background: '#fefce8', color: '#ca8a04', flexShrink: 0 }}>
+            <AlertTriangle size={16} />
           </div>
         </div>
 
         {/* CRITICAL */}
-        <div className="card" style={{ borderLeft: '4px solid #ef4444', padding: '18px 20px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-            <div>
-              <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-                Critical
-              </span>
-              <div style={{ fontSize: '32px', fontWeight: 800, color: '#b91c1c', marginTop: '4px' }}>
-                {counts.critical}
-              </div>
+        <div className="card home-kpi-card" style={{ borderLeft: '4px solid #ef4444', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+          <div>
+            <span style={{ fontSize: '10px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.3px' }}>
+              Critical
+            </span>
+            <div style={{ fontSize: '24px', fontWeight: 800, color: '#b91c1c', lineHeight: 1.1, marginTop: '2px' }}>
+              {counts.critical}
             </div>
-            <div style={{ padding: '9px', borderRadius: '10px', background: '#fef2f2', color: '#dc2626' }}>
-              <ShieldAlert size={18} />
+            <div style={{ fontSize: '10px', color: 'var(--text-secondary)', marginTop: '2px' }}>
+              Crit × N consec.
             </div>
           </div>
-          <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '8px' }}>
-            Critical limit × N consecutive
+          <div style={{ padding: '7px', borderRadius: '8px', background: '#fef2f2', color: '#dc2626', flexShrink: 0 }}>
+            <ShieldAlert size={16} />
           </div>
         </div>
 
         {/* OFFLINE */}
-        <div className="card" style={{ borderLeft: '4px solid #64748b', padding: '18px 20px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-            <div>
-              <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-                Offline
-              </span>
-              <div style={{ fontSize: '32px', fontWeight: 800, color: '#475569', marginTop: '4px' }}>
-                {counts.offline}
-              </div>
+        <div className="card home-kpi-card" style={{ borderLeft: '4px solid #64748b', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+          <div>
+            <span style={{ fontSize: '10px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.3px' }}>
+              Offline
+            </span>
+            <div style={{ fontSize: '24px', fontWeight: 800, color: '#475569', lineHeight: 1.1, marginTop: '2px' }}>
+              {counts.offline}
             </div>
-            <div style={{ padding: '9px', borderRadius: '10px', background: '#f1f5f9', color: '#475569' }}>
-              <WifiOff size={18} />
+            <div style={{ fontSize: '10px', color: 'var(--text-secondary)', marginTop: '2px' }}>
+              No data today
             </div>
           </div>
-          <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginTop: '8px' }}>
-            No data received today
+          <div style={{ padding: '7px', borderRadius: '8px', background: '#f1f5f9', color: '#475569', flexShrink: 0 }}>
+            <WifiOff size={16} />
           </div>
         </div>
       </div>
 
-      {/* 3. Plant Tool Summary (Assembly 1, 2 & 3) */}
-      <div className="card" style={{ marginBottom: '22px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', marginBottom: '16px' }}>
+      {/* 3. Plant Tool Summary (Assembly 1, 2 & 3) — Compact Single-Screen Fit */}
+      <div className="card" style={{ padding: '12px 16px', marginBottom: '14px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Layers size={18} color="var(--accent-blue)" />
-            <div>
-              <h3 style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text-primary)' }}>
-                Plant Tool Summary
-              </h3>
-              <p style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                Click any tool box to open Wrench Analysis. Hover to see the full tool name and limits.
-              </p>
-            </div>
+            <Layers size={16} color="var(--accent-blue)" />
+            <h3 style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-primary)' }}>
+              Plant Tool Summary
+            </h3>
+            <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+              (Hover for full name &amp; limits • Click to analyze)
+            </span>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap', fontSize: '12px', fontWeight: 600 }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: '#065f46' }}>
-              <span style={{ width: '12px', height: '12px', borderRadius: '3px', background: '#ecfdf5', border: '1.5px solid #34d399' }} />
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', fontSize: '11px', fontWeight: 600 }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: '#065f46' }}>
+              <span style={{ width: '10px', height: '10px', borderRadius: '3px', background: '#ecfdf5', border: '1.5px solid #34d399' }} />
               Normal
             </span>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: '#854d0e' }}>
-              <span style={{ width: '12px', height: '12px', borderRadius: '3px', background: '#fefce8', border: '1.5px solid #eab308' }} />
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: '#854d0e' }}>
+              <span style={{ width: '10px', height: '10px', borderRadius: '3px', background: '#fefce8', border: '1.5px solid #eab308' }} />
               Warning
             </span>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: '#991b1b' }}>
-              <span style={{ width: '12px', height: '12px', borderRadius: '3px', background: '#fef2f2', border: '1.5px solid #ef4444' }} />
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: '#991b1b' }}>
+              <span style={{ width: '10px', height: '10px', borderRadius: '3px', background: '#fef2f2', border: '1.5px solid #ef4444' }} />
               Critical
             </span>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: '#475569' }}>
-              <span style={{ width: '12px', height: '12px', borderRadius: '3px', background: '#f1f5f9', border: '1.5px solid #94a3b8' }} />
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: '#475569' }}>
+              <span style={{ width: '10px', height: '10px', borderRadius: '3px', background: '#f1f5f9', border: '1.5px solid #94a3b8' }} />
               Offline
             </span>
           </div>
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
           {filteredLayouts.map(assy => (
             <div
               key={assy.id}
               style={{
-                padding: '14px 16px',
-                borderRadius: '10px',
+                padding: '8px 12px',
+                borderRadius: '8px',
                 border: '1px solid var(--border-color)',
                 background: 'var(--bg-main)'
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                  <h4 style={{ fontSize: '14px', fontWeight: 800, color: 'var(--text-primary)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px', marginBottom: '7px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <h4 style={{ fontSize: '13px', fontWeight: 800, color: 'var(--text-primary)' }}>
                     {assy.name}
                   </h4>
-                  <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '6px', background: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}>
+                  <span style={{ fontSize: '10px', fontWeight: 700, padding: '1px 7px', borderRadius: '5px', background: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}>
                     {assy.tool_count} Tools
                   </span>
                   {assy.red_count > 0 && (
-                    <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '6px', background: '#fee2e2', color: '#991b1b' }}>
+                    <span style={{ fontSize: '10px', fontWeight: 700, padding: '1px 7px', borderRadius: '5px', background: '#fee2e2', color: '#991b1b' }}>
                       {assy.red_count} Critical
                     </span>
                   )}
                   {assy.yellow_count > 0 && (
-                    <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '6px', background: '#fef9c3', color: '#854d0e' }}>
+                    <span style={{ fontSize: '10px', fontWeight: 700, padding: '1px 7px', borderRadius: '5px', background: '#fef9c3', color: '#854d0e' }}>
                       {assy.yellow_count} Warning
                     </span>
                   )}
                   {assy.offline_count > 0 && (
-                    <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '6px', background: '#e2e8f0', color: '#475569' }}>
+                    <span style={{ fontSize: '10px', fontWeight: 700, padding: '1px 7px', borderRadius: '5px', background: '#e2e8f0', color: '#475569' }}>
                       {assy.offline_count} Offline
                     </span>
                   )}
@@ -393,13 +383,13 @@ export default function HomePage({ overview, onNavigateTab, onSelectWrench }) {
                     background: 'none',
                     border: 'none',
                     color: 'var(--accent-blue)',
-                    fontSize: '12px',
+                    fontSize: '11px',
                     fontWeight: 600,
                     cursor: 'pointer'
                   }}
                 >
                   <span>Open {assy.name}</span>
-                  <ArrowRight size={13} />
+                  <ArrowRight size={12} />
                 </button>
               </div>
 
