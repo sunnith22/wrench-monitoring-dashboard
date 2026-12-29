@@ -31,6 +31,14 @@
       "endTime": "16:45",
       "enabled": true,
       "description": "Shift 1 wrap-up before handover. Covers 15:10 - 16:40 production block."
+    },
+    {
+      "id": "win_1798511154499",
+      "name": "First shift",
+      "startTime": "08:00",
+      "endTime": "08:20",
+      "enabled": true,
+      "description": "Scheduled conveyor stop or tea break"
     }
   ],
   "thresholds": {
@@ -42,16 +50,16 @@
       "brand": "URYU",
       "line_code": "MK1",
       "assembly_name": "Assembly 2",
-      "pulse_limit": 26,
+      "pulse_limit": 27,
       "warning_limit": 23,
       "target_torque": 8,
       "torque_min": 6.5,
       "torque_max": 9.5,
       "email_trigger_enabled": true,
-      "updated_at": "2026-12-04T06:46:57.861Z",
+      "updated_at": "2026-12-24T10:08:34.413Z",
       "updated_by": "admin",
-      "critical_limit": 26,
-      "consecutive_limit": 5
+      "critical_limit": 27,
+      "consecutive_limit": 3
     },
     "URYU_STCam_housing_sub_assy_F005": {
       "wrench_id": "URYU_STCam_housing_sub_assy_F005",
@@ -96,10 +104,10 @@
       "line_code": "BS",
       "assembly_name": "Assembly 1",
       "pulse_limit": 5,
-      "warning_limit": 2,
+      "warning_limit": 4,
       "target_torque": 18,
       "email_trigger_enabled": true,
-      "updated_at": "2026-12-04T06:47:57.932Z",
+      "updated_at": "2026-12-28T13:51:27.624Z",
       "updated_by": "admin",
       "critical_limit": 5,
       "consecutive_limit": 5
@@ -1058,6 +1066,118 @@
     }
   },
   "auditLogs": [
+    {
+      "id": "aud_1798511484086_60p2",
+      "action": "LOGIN",
+      "details": "Admin user \"admin\" logged in successfully",
+      "user": "admin",
+      "timestamp": "2026-12-29T02:31:24.086Z"
+    },
+    {
+      "id": "aud_1798511154499_aero",
+      "action": "ADD_WINDOW",
+      "details": "Added pulling window \"First shift\" (08:00 - 08:20)",
+      "user": "admin",
+      "timestamp": "2026-12-29T02:25:54.499Z"
+    },
+    {
+      "id": "aud_1798511125576_szxy",
+      "action": "MANUAL_SYNC_TRIGGERED",
+      "details": "Manual data extraction initiated via Admin Portal",
+      "user": "admin",
+      "timestamp": "2026-12-29T02:25:25.576Z"
+    },
+    {
+      "id": "aud_1798511085546_un7v",
+      "action": "MANUAL_SYNC_TRIGGERED",
+      "details": "Manual data extraction initiated via Admin Portal",
+      "user": "admin",
+      "timestamp": "2026-12-29T02:24:45.546Z"
+    },
+    {
+      "id": "aud_1798465887624_l5p5",
+      "action": "UPDATE_THRESHOLD",
+      "details": "Changed limits for Oil jet bolt (Nozzle No.1) (URYU_STBlock_sub_assy_F007): warning 2 -> 4, critical 5 -> 5, N 5 -> 5",
+      "user": "admin",
+      "timestamp": "2026-12-28T13:51:27.624Z"
+    },
+    {
+      "id": "aud_1798451527583_n66d",
+      "action": "MANUAL_SYNC_TRIGGERED",
+      "details": "Manual data extraction initiated via Admin Portal",
+      "user": "admin",
+      "timestamp": "2026-12-28T09:52:07.583Z"
+    },
+    {
+      "id": "aud_1798425052872_6jor",
+      "action": "MANUAL_SYNC_TRIGGERED",
+      "details": "Manual data extraction initiated via Admin Portal",
+      "user": "admin",
+      "timestamp": "2026-12-28T02:30:52.872Z"
+    },
+    {
+      "id": "aud_1798425038876_aj8u",
+      "action": "MANUAL_SYNC_TRIGGERED",
+      "details": "Manual data extraction initiated via Admin Portal",
+      "user": "admin",
+      "timestamp": "2026-12-28T02:30:38.876Z"
+    },
+    {
+      "id": "aud_1798424929376_8wci",
+      "action": "MANUAL_SYNC_TRIGGERED",
+      "details": "Manual data extraction initiated via Admin Portal",
+      "user": "admin",
+      "timestamp": "2026-12-28T02:28:49.376Z"
+    },
+    {
+      "id": "aud_1798424927156_mu5c",
+      "action": "MANUAL_SYNC_TRIGGERED",
+      "details": "Manual data extraction initiated via Admin Portal",
+      "user": "admin",
+      "timestamp": "2026-12-28T02:28:47.156Z"
+    },
+    {
+      "id": "aud_1798424923425_nq4y",
+      "action": "MANUAL_SYNC_TRIGGERED",
+      "details": "Manual data extraction initiated via Admin Portal",
+      "user": "admin",
+      "timestamp": "2026-12-28T02:28:43.425Z"
+    },
+    {
+      "id": "aud_1798251693902_aife",
+      "action": "MANUAL_SYNC_TRIGGERED",
+      "details": "Manual data extraction initiated via Admin Portal",
+      "user": "admin",
+      "timestamp": "2026-12-26T02:21:33.902Z"
+    },
+    {
+      "id": "aud_1798106914413_2tv1",
+      "action": "UPDATE_THRESHOLD",
+      "details": "Changed limits for Ex manifold stud (URYU_ST28_F016): warning 23 -> 23, critical 26 -> 27, N 3 -> 3",
+      "user": "admin",
+      "timestamp": "2026-12-24T10:08:34.413Z"
+    },
+    {
+      "id": "aud_1798106860187_nuvv",
+      "action": "UPDATE_THRESHOLD",
+      "details": "Changed limits for Ex manifold stud (URYU_ST28_F016): warning 23 -> 23, critical 26 -> 26, N 5 -> 3",
+      "user": "admin",
+      "timestamp": "2026-12-24T10:07:40.187Z"
+    },
+    {
+      "id": "aud_1798106845465_yr9a",
+      "action": "LOGIN",
+      "details": "Admin user \"admin\" logged in successfully",
+      "user": "admin",
+      "timestamp": "2026-12-24T10:07:25.465Z"
+    },
+    {
+      "id": "aud_1798099530701_8i6d",
+      "action": "MANUAL_SYNC_TRIGGERED",
+      "details": "Manual data extraction initiated via Admin Portal",
+      "user": "admin",
+      "timestamp": "2026-12-24T08:05:30.701Z"
+    },
     {
       "id": "aud_1798086231347_mltu",
       "action": "MANUAL_SYNC_TRIGGERED",
