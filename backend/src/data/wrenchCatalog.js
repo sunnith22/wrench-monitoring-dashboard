@@ -1,7 +1,7 @@
 /**
  * Master TNGA Impact Wrench Asset Register & Assembly Mapping
  * Strictly contains active shop-floor tools with assigned folder & tool name
- * (49 URYU + 10 YOKOTA = 59 mapped wrenches). Unmapped / future rows omitted.
+ * (48 URYU + 11 YOKOTA = 59 mapped wrenches). Unmapped / future rows omitted.
  */
 
 const RAW_URYU_TOOLS = [
@@ -28,12 +28,11 @@ const RAW_URYU_TOOLS = [
   { contr_no: "28", station: "52", folder: "031", tool_name: "D4 pump bolt", line: "MK3", defaultThreshold: 25, targetTorque: 24.0, torqueMin: 21.0, torqueMax: 27.0 },
   { contr_no: "29", station: "55", folder: "032", tool_name: "Fuel pipe stay bolt", line: "MK3", defaultThreshold: 22, targetTorque: 16.0, torqueMin: 14.0, torqueMax: 18.0 },
   { contr_no: "30", station: "Head sub assy", folder: "011", tool_name: "Low pressure fuel delivery pipe", line: "HS", defaultThreshold: 25, targetTorque: 21.0, torqueMin: 18.0, torqueMax: 24.0 },
-  { contr_no: "31", station: "Head sub assy", folder: "010", tool_name: "Fuel press. sensor holder (Port)", line: "HS", defaultThreshold: 20, targetTorque: 15.0, torqueMin: 13.0, torqueMax: 17.0 },
+  { contr_no: "31", station: "Head sub assy", folder: "010", tool_name: "Low pressure fuel pressure sensor (port)", line: "HS", defaultThreshold: 20, targetTorque: 15.0, torqueMin: 13.0, torqueMax: 17.0 },
   { contr_no: "32", station: "52", folder: "033", tool_name: "Wire harness bkt nut", line: "MK3", defaultThreshold: 18, targetTorque: 10.0, torqueMin: 8.5, torqueMax: 11.5 },
   { contr_no: "33", station: "52", folder: "034", tool_name: "Wire harness bkt bolt Base", line: "MK3", defaultThreshold: 18, targetTorque: 10.0, torqueMin: 8.5, torqueMax: 11.5 },
   { contr_no: "34", station: "22", folder: "035", tool_name: "Wire harness bkt bolt thermostat", line: "MK1", defaultThreshold: 18, targetTorque: 10.0, torqueMin: 8.5, torqueMax: 11.5 },
-  { contr_no: "36", station: "43", folder: "014", tool_name: "Water inlet pipe bolt", line: "SPS", defaultThreshold: 20, targetTorque: 15.0, torqueMin: 13.0, torqueMax: 17.0 },
-  { contr_no: "38", station: "28", folder: "038", tool_name: "Water Outlet bolt", line: "MK1", defaultThreshold: 24, targetTorque: 18.0, torqueMin: 15.5, torqueMax: 20.5 },
+  { contr_no: "36", station: "43", folder: "014", tool_name: "Water inlet pipe bolt", line: "MK2", defaultThreshold: 20, targetTorque: 15.0, torqueMin: 13.0, torqueMax: 17.0 },
   { contr_no: "41", station: "56", folder: "041", tool_name: "Water bypass hose no.1 bolt", line: "MK3", defaultThreshold: 18, targetTorque: 9.5, torqueMin: 8.0, torqueMax: 11.0 },
   { contr_no: "42", station: "59", folder: "042", tool_name: "Water bypass pipe no.2 bolt", line: "MK3", defaultThreshold: 20, targetTorque: 12.0, torqueMin: 10.0, torqueMax: 14.0 },
   { contr_no: "43", station: "62", folder: "043", tool_name: "Water bypass plug", line: "MK3", defaultThreshold: 25, targetTorque: 25.0, torqueMin: 22.0, torqueMax: 28.0 },
@@ -47,7 +46,7 @@ const RAW_URYU_TOOLS = [
   { contr_no: "57", station: "58", folder: "055", tool_name: "Engine hanger No.1 bolt", line: "MK3", defaultThreshold: 25, targetTorque: 28.0, torqueMin: 25.0, torqueMax: 31.0 },
   { contr_no: "58", station: "61", folder: "056", tool_name: "Engine hanger No.2 bolt", line: "MK3", defaultThreshold: 25, targetTorque: 28.0, torqueMin: 25.0, torqueMax: 31.0 },
   { contr_no: "59", station: "7", folder: "057", tool_name: "HV damper bolt", line: "MK1", defaultThreshold: 26, targetTorque: 32.0, torqueMin: 28.0, torqueMax: 36.0 },
-  { contr_no: "60", station: "51", folder: "058", tool_name: "NE sensor", line: "ET", defaultThreshold: 18, targetTorque: 10.0, torqueMin: 8.5, torqueMax: 11.5 },
+  { contr_no: "60", station: "51", folder: "058", tool_name: "NE sensor", line: "MK3", defaultThreshold: 18, targetTorque: 10.0, torqueMin: 8.5, torqueMax: 11.5 },
   { contr_no: "62", station: "62", folder: "063", tool_name: "Wire hrns bkt (EGR cooler)", line: "MK3", defaultThreshold: 18, targetTorque: 10.0, torqueMin: 8.5, torqueMax: 11.5 },
   { contr_no: "64", station: "22", folder: "062", tool_name: "Wire hrns bkt (Crank Case)", line: "MK1", defaultThreshold: 18, targetTorque: 10.0, torqueMin: 8.5, torqueMax: 11.5 },
   { contr_no: "65", station: "Cam housing sub assy", folder: "009", tool_name: "Wireharness Bkt (CHS)", line: "CHS", defaultThreshold: 18, targetTorque: 10.0, torqueMin: 8.5, torqueMax: 11.5 },
@@ -59,7 +58,8 @@ const RAW_URYU_TOOLS = [
 const RAW_YOKOTA_TOOLS = [
   { contr_no: "12", station: "20", folder: "0257", tool_name: "VVT Bolt - (YOKOTA)", line: "CHS", defaultThreshold: 24, targetTorque: 40.0, torqueMin: 36.0, torqueMax: 44.0 },
   { contr_no: "35", station: "53", folder: "0103", tool_name: "IGNITION COIL BOLT - (YOKOTA)", line: "MK3", defaultThreshold: 20, targetTorque: 11.0, torqueMin: 9.5, torqueMax: 12.5 },
-  { contr_no: "37", station: "43", folder: "0230", tool_name: "WATER INLET HOUSING - (YOKOTA)", line: "SPS", defaultThreshold: 22, targetTorque: 19.0, torqueMin: 16.5, torqueMax: 21.5 },
+  { contr_no: "37", station: "43", folder: "0230", tool_name: "WATER INLET HOUSING - (YOKOTA)", line: "MK2", defaultThreshold: 22, targetTorque: 19.0, torqueMin: 16.5, torqueMax: 21.5 },
+  { contr_no: "38", station: "28", folder: "038", tool_name: "Water Outlet bolt (YOKOTA)", line: "MK1", defaultThreshold: 24, targetTorque: 18.0, torqueMin: 15.5, torqueMax: 20.5 },
   { contr_no: "39", station: "17", folder: "0039", tool_name: "WATER BYPASS OUTLET BOLT (YOKOTA)", line: "MK1", defaultThreshold: 22, targetTorque: 15.0, torqueMin: 13.0, torqueMax: 17.0 },
   { contr_no: "45", station: "58", folder: "0250", tool_name: "I/M BOLT & NUT - (YOKOTA)", line: "MK3", defaultThreshold: 25, targetTorque: 25.0, torqueMin: 22.0, torqueMax: 28.0 },
   { contr_no: "49", station: "45", folder: "0104", tool_name: "THROTTOLE BODY BOLT - (YOKOTA)", line: "MK2", defaultThreshold: 20, targetTorque: 14.0, torqueMin: 12.0, torqueMax: 16.0 },

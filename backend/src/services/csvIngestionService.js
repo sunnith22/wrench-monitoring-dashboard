@@ -163,16 +163,30 @@ function extractFileTelemetryMeta(fileName = '', fallbackFolder = null, preferre
     };
   }
 
-  // Pattern 4: Individual cycle CSV with timestamp
-  const dateTimeMatch = cleanName.match(/(20\d{6})_?(\d{6})/);
-  const dateOnlyMatch = cleanName.match(/(20\d{6})/);
-  const isIndividual = /^\d{8,}/.test(cleanName) || /_20\d{6}(?:_\d{6})?(?:_|\.)/.test(cleanName);
+  // Pattern 4: Individual cycle CSV with timestamp (YYYYMMDD_HHMMSS, YYYYMMDD-HHMMSS, YYYY-MM-DD_HH-MM-SS, or HHMMSS)
+  const dateTimeMatch =
+    cleanName.match(/(20\d{6})[_-]?(\d{6})/) ||
+    cleanName.match(/(20\d{2}-\d{2}-\d{2})[_-](\d{2}-\d{2}-\d{2})/);
+  const dateOnlyMatch = cleanName.match(/(20\d{6})/) || cleanName.match(/(20\d{2})-(\d{2})-(\d{2})/);
+  const isHhmmssOnly = /^\d{6}(?:_\d+)?\.csv$/i.test(cleanName);
+  const isIndividual =
+    /^\d{8,}/.test(cleanName) ||
+    /_20\d{6}(?:[_-]\d{6})?(?:_|\.)/.test(cleanName) ||
+    /20\d{2}-\d{2}-\d{2}[_-]\d{2}-\d{2}-\d{2}/.test(cleanName) ||
+    isHhmmssOnly;
+
+  const normalizedDateToken = dateOnlyMatch
+    ? (dateOnlyMatch.length === 4 ? `${dateOnlyMatch[1]}${dateOnlyMatch[2]}${dateOnlyMatch[3]}` : dateOnlyMatch[1])
+    : null;
+  const normalizedTimeToken = dateTimeMatch
+    ? String(dateTimeMatch[2]).replace(/-/g, '')
+    : (isHhmmssOnly ? cleanName.slice(0, 6) : null);
 
   return {
     folderToken: fallbackFolder,
     ipToken: null,
-    dateToken: dateOnlyMatch ? dateOnlyMatch[1] : null,
-    timeToken: dateTimeMatch ? dateTimeMatch[2] : null,
+    dateToken: normalizedDateToken,
+    timeToken: normalizedTimeToken,
     brandHint: preferredBrand || (lower.includes('yokota') ? 'YOKOTA' : null),
     isYokotaSummary: false,
     isSummaryCsv: false,
@@ -356,13 +370,17 @@ function parseIndividualCycleFileSafely(filePath, fileName, targetDateIso = getS
 
       const baseName = path.basename(fileName, path.extname(fileName));
       let tighteningTime = '';
-      // Match both YYYYMMDD_HHMMSS (Yokota) and YYYYMMDDHHMMSS (URYU)
+      // Match YYYYMMDD_HHMMSS, YYYYMMDD-HHMMSS, YYYY-MM-DD_HH-MM-SS, YYYYMMDDHHMMSS, or HHMMSS.csv
       const timeMatch =
-        baseName.match(/(20\d{2})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})/) ||
+        baseName.match(/(20\d{2})(\d{2})(\d{2})[_-](\d{2})(\d{2})(\d{2})/) ||
+        baseName.match(/(20\d{2})-(\d{2})-(\d{2})[_-](\d{2})-(\d{2})-(\d{2})/) ||
         baseName.match(/(20\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})/);
+      const hhmmssMatch = !timeMatch ? baseName.match(/^(\d{2})(\d{2})(\d{2})(?:_\d+)?$/) : null;
 
       if (timeMatch) {
         tighteningTime = `${timeMatch[1]}-${timeMatch[2]}-${timeMatch[3]} ${timeMatch[4]}:${timeMatch[5]}:${timeMatch[6]}`;
+      } else if (hhmmssMatch) {
+        tighteningTime = `${targetDateIso} ${hhmmssMatch[1]}:${hhmmssMatch[2]}:${hhmmssMatch[3]}`;
       } else {
         const dateMatch = baseName.match(/(?:^|_)(20\d{2})(\d{2})(\d{2})(?:_|$)/);
         const datePart = dateMatch ? `${dateMatch[1]}-${dateMatch[2]}-${dateMatch[3]}` : targetDateIso;
@@ -978,7 +996,15 @@ async function discoverRootDirectories(basePath) {
     for (const entry of entries) {
       if (entry.isDirectory() && !entry.name.startsWith('.') && !entry.name.startsWith('$')) {
         const lower = entry.name.toLowerCase();
-        if (lower.startsWith('data') || lower.includes('yokota') || lower.includes('uryu')) {
+        if (
+          lower.startsWith('data') ||
+          lower.includes('yokota') ||
+          lower.includes('uryu') ||
+          lower === 'log' ||
+          lower === 'logs' ||
+          lower === 'csv' ||
+          lower === 'torque'
+        ) {
           roots.push(path.join(basePath, entry.name));
         }
       }
@@ -1371,14 +1397,26 @@ async function scanAndIngestMountRoot(mountRoot, dateKeys, sourceBrand = null, o
       continue;
     }
 
-    // 1. Date-first layout directly under rootDir (e.g. /mnt/yokota/20261126 or /mnt/yokota/yokota data/20261126)
+    // 1. Date-first layout directly under rootDir (YYYYMMDD, DD-MM-YYYY, or YYYY-MM-DD)
     for (const dEntry of entries) {
-      if (dEntry.isDirectory() && (dEntry.name === dateKeys.compact || dEntry.name === dateKeys.dashes)) {
-        await processDateDir(path.join(rootDir, dEntry.name), null, null);
+      if (dEntry.isDirectory() && (dEntry.name === dateKeys.compact || dEntry.name === dateKeys.dashes || dEntry.name === dateKeys.iso)) {
+        const dateDir = path.join(rootDir, dEntry.name);
+        await processDateDir(dateDir, null, null);
+        // Also support date-first -> tool subfolder layout (<root>/<YYYYMMDD>/<folder>/*.csv)
+        try {
+          const innerEntries = await fsp.readdir(dateDir, { withFileTypes: true });
+          for (const inner of innerEntries) {
+            if (inner.isDirectory() && (/^\d{1,5}$/.test(inner.name) || /^\d{1,3}_\d{1,3}_\d{1,3}_\d{1,3}$/.test(inner.name))) {
+              const innerFolder = /^\d{1,5}$/.test(inner.name) ? inner.name : null;
+              const innerIp = /^\d{1,3}_/.test(inner.name) ? inner.name : null;
+              await processDateDir(path.join(dateDir, inner.name), innerFolder, innerIp);
+            }
+          }
+        } catch (e) {}
       }
     }
 
-    // 2. Tool-first layout under rootDir (e.g. /mnt/torque_wrench/029/UEC-4800/20261126 or /mnt/yokota/0230/20261126)
+    // 2. Tool-first layout under rootDir (e.g. /mnt/torque_wrench/029/UEC-4800/20261126 or /mnt/yokota/0230/2026-12-29)
     const folderCandidates = entries.filter(e => e.isDirectory() && /^\d{1,5}$/.test(e.name));
 
     for (const fEntry of folderCandidates) {
@@ -1387,8 +1425,11 @@ async function scanAndIngestMountRoot(mountRoot, dateKeys, sourceBrand = null, o
 
       const dateSubfolders = [
         { dir: path.join(toolDir, 'UEC-4800', dateKeys.compact), ipHint: null },
+        { dir: path.join(toolDir, 'UEC-4800', dateKeys.dashes), ipHint: null },
+        { dir: path.join(toolDir, 'UEC-4800', dateKeys.iso), ipHint: null },
         { dir: path.join(toolDir, dateKeys.compact), ipHint: null },
-        { dir: path.join(toolDir, 'UEC-4800', dateKeys.dashes), ipHint: null }
+        { dir: path.join(toolDir, dateKeys.dashes), ipHint: null },
+        { dir: path.join(toolDir, dateKeys.iso), ipHint: null }
       ];
 
       // Check Yokota IP subfolder like 120_0_100_* or YOKOTA
@@ -1398,6 +1439,8 @@ async function scanAndIngestMountRoot(mountRoot, dateKeys, sourceBrand = null, o
           if (sub.isDirectory() && (/^\d{1,3}_\d{1,3}_\d{1,3}_\d{1,3}$/.test(sub.name) || sub.name.toUpperCase() === 'YOKOTA')) {
             const subIp = /^\d{1,3}_/.test(sub.name) ? sub.name : null;
             dateSubfolders.push({ dir: path.join(toolDir, sub.name, dateKeys.compact), ipHint: subIp });
+            dateSubfolders.push({ dir: path.join(toolDir, sub.name, dateKeys.dashes), ipHint: subIp });
+            dateSubfolders.push({ dir: path.join(toolDir, sub.name, dateKeys.iso), ipHint: subIp });
           }
         }
       } catch (subErr) {}
@@ -1514,6 +1557,13 @@ async function runCsvPullJob(options = {}) {
           totalDuplicatesSkipped += resY.dupsSkipped;
           totalFilesChecked += resY.filesChecked;
           totalToolFolders += resY.toolFoldersFound;
+          if (!isHistorical) {
+            console.log(`   [YOKOTA ${dk.compact}] Files checked: ${resY.filesChecked} | New rows: ${resY.rowsAdded} | Tools matched: ${resY.toolFoldersFound}`);
+            if (resY.filesChecked === 0) {
+              const entries = await fsp.readdir(activeYokota).catch(() => []);
+              console.warn(`   ⚠️ [YOKOTA Hint] 0 files matched for ${dk.compact}. Top-level entries in ${activeYokota}: ${entries.slice(0, 15).join(', ') || '(empty)'}`);
+            }
+          }
         } catch (errY) {
           console.warn(`⚠️ [YOKOTA Pull Isolated Error] ${dk.iso}: ${errY.message}`);
         }
