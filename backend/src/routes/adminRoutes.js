@@ -14,6 +14,23 @@ const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
 const MAX_OTP_ATTEMPTS = 5;
 
 let pendingOtpReset = null;
+// Server-side session store: token -> { username, employeeId, name, role, createdAt }
+const activeSessions = new Map();
+
+function formatActorLabel(session) {
+  if (!session) return 'admin';
+  if (session.role === 'SUPER_ADMIN') return session.username || 'admin';
+  return session.name ? `${session.employeeId} (${session.name})` : session.employeeId;
+}
+
+function revokeSessionsForEmployee(employeeId) {
+  const target = String(employeeId || '').trim().toLowerCase();
+  for (const [token, sess] of activeSessions.entries()) {
+    if (String(sess.employeeId || '').trim().toLowerCase() === target) {
+      activeSessions.delete(token);
+    }
+  }
+}
 
 function getAdminCredentials() {
   return {
@@ -55,7 +72,8 @@ function persistAdminPasswordToEnv(newPassword) {
 }
 
 /**
- * Middleware: Simple Bearer / Session Auth Guard for Admin Actions
+ * Middleware: Bearer Session Auth Guard for Admin Actions
+ * Resolves exact Employee ID / Super Admin actor for Audit Trail attribution.
  */
 function requireAdminAuth(req, res, next) {
   const authHeader = req.headers.authorization;
@@ -63,38 +81,85 @@ function requireAdminAuth(req, res, next) {
     return res.status(401).json({ success: false, message: 'Authorization header missing' });
   }
 
-  const token = authHeader.replace(/^Bearer\s+/i, '');
-  if (token.startsWith('tnga_admin_token_')) {
-    req.adminUser = getAdminCredentials().username;
+  const token = authHeader.replace(/^Bearer\s+/i, '').trim();
+  const session = activeSessions.get(token);
+  if (session) {
+    req.adminUser = formatActorLabel(session);
+    req.adminEmployeeId = session.employeeId || session.username;
+    req.adminRole = session.role || 'GL_ADMIN';
+    req.adminSession = session;
+    req.adminSessionToken = token;
     return next();
   }
 
-  return res.status(403).json({ success: false, message: 'Invalid or expired admin session token' });
+  return res.status(401).json({ success: false, message: 'Session expired or invalid. Please sign in again.' });
+}
+
+function requireSuperAdmin(req, res, next) {
+  if (req.adminRole !== 'SUPER_ADMIN') {
+    return res.status(403).json({
+      success: false,
+      message: 'Super Admin access is required to manage admin accounts.'
+    });
+  }
+  return next();
 }
 
 // ---------------- 1. AUTHENTICATION ----------------
 router.post('/auth/login', (req, res) => {
-  const { username, password } = req.body;
+  const { username, employeeId, password } = req.body || {};
+  const loginId = String(username || employeeId || '').trim();
   const creds = getAdminCredentials();
 
-  if (username === creds.username && password === creds.password) {
-    const token = `tnga_admin_token_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
-    configService.recordAudit('LOGIN', `Admin user "${username}" logged in successfully`, username);
-    return res.json({
-      success: true,
-      token,
-      user: {
-        username: creds.username,
-        role: 'SUPER_ADMIN',
-        permissions: ['MANAGE_SCHEDULE', 'MANAGE_THRESHOLDS', 'MANAGE_EMAIL_ALERTS']
-      }
-    });
+  // 1. Check Super Admin (.env)
+  if (loginId === creds.username && password === creds.password) {
+    const token = `tnga_admin_token_${crypto.randomBytes(24).toString('hex')}`;
+    const userPayload = {
+      username: creds.username,
+      employeeId: creds.username,
+      name: 'Super Admin',
+      role: 'SUPER_ADMIN',
+      permissions: ['MANAGE_SCHEDULE', 'MANAGE_THRESHOLDS', 'MANAGE_EMAIL_ALERTS', 'MANAGE_USERS']
+    };
+    activeSessions.set(token, { ...userPayload, createdAt: Date.now() });
+    configService.recordAudit('LOGIN', `Super Admin "${creds.username}" logged in`, creds.username);
+    return res.json({ success: true, token, user: userPayload });
+  }
+
+  // 2. Check created GL / Sub-Admin accounts (Employee ID + password)
+  const subAdmin = configService.verifyAdminUserCredentials(loginId, password);
+  if (subAdmin) {
+    const token = `tnga_admin_token_${crypto.randomBytes(24).toString('hex')}`;
+    const userPayload = {
+      username: subAdmin.employeeId,
+      employeeId: subAdmin.employeeId,
+      name: subAdmin.name || subAdmin.employeeId,
+      role: subAdmin.role || 'GL_ADMIN',
+      permissions: ['MANAGE_SCHEDULE', 'MANAGE_THRESHOLDS', 'MANAGE_EMAIL_ALERTS']
+    };
+    const session = { ...userPayload, createdAt: Date.now() };
+    activeSessions.set(token, session);
+    configService.recordAudit('LOGIN', `User "${formatActorLabel(session)}" logged in`, formatActorLabel(session));
+    return res.json({ success: true, token, user: userPayload });
   }
 
   return res.status(401).json({
     success: false,
-    message: 'Invalid administrator credentials. Please check username and password.'
+    message: 'Invalid User ID (Employee ID) or password. Please check your credentials.'
   });
+});
+
+router.post('/auth/logout', (req, res) => {
+  const authHeader = req.headers.authorization;
+  if (authHeader) {
+    const token = authHeader.replace(/^Bearer\s+/i, '').trim();
+    const sess = activeSessions.get(token);
+    if (sess) {
+      configService.recordAudit('LOGOUT', `User "${formatActorLabel(sess)}" signed out`, formatActorLabel(sess));
+      activeSessions.delete(token);
+    }
+  }
+  return res.json({ success: true });
 });
 
 router.post('/auth/forgot-password', async (req, res) => {
@@ -205,7 +270,78 @@ router.post('/auth/reset-password', (req, res) => {
 });
 
 router.get('/auth/verify', requireAdminAuth, (req, res) => {
-  res.json({ success: true, user: req.adminUser, valid: true });
+  res.json({
+    success: true,
+    user: {
+      username: req.adminSession.username,
+      employeeId: req.adminSession.employeeId,
+      name: req.adminSession.name,
+      role: req.adminSession.role,
+      permissions: req.adminSession.permissions
+    },
+    valid: true
+  });
+});
+
+// ---------------- 1B. ADMIN / GL ACCOUNT MANAGEMENT (SUPER ADMIN ONLY) ----------------
+router.get('/users', requireAdminAuth, requireSuperAdmin, (req, res) => {
+  res.json({
+    success: true,
+    superAdminUsername: getAdminCredentials().username,
+    users: configService.getAdminUsers()
+  });
+});
+
+router.post('/users', requireAdminAuth, requireSuperAdmin, (req, res) => {
+  try {
+    const { employeeId, name, password, role } = req.body || {};
+    const created = configService.createAdminUser({ employeeId, name, password, role }, req.adminUser);
+    res.status(201).json({
+      success: true,
+      message: `Account "${created.employeeId}" created successfully!`,
+      user: created
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.put('/users/:employeeId', requireAdminAuth, requireSuperAdmin, (req, res) => {
+  try {
+    const { employeeId } = req.params;
+    const { name, role, active, password } = req.body || {};
+    const updated = configService.updateAdminUser(employeeId, { name, role, active, password }, req.adminUser);
+    if (!updated) {
+      return res.status(404).json({ success: false, message: `Account "${employeeId}" not found.` });
+    }
+    if (active === false || (password !== undefined && password !== '')) {
+      revokeSessionsForEmployee(employeeId);
+    }
+    res.json({
+      success: true,
+      message: `Account "${updated.employeeId}" updated successfully!`,
+      user: updated
+    });
+  } catch (err) {
+    res.status(400).json({ success: false, message: err.message });
+  }
+});
+
+router.delete('/users/:employeeId', requireAdminAuth, requireSuperAdmin, (req, res) => {
+  try {
+    const { employeeId } = req.params;
+    const deleted = configService.deleteAdminUser(employeeId, req.adminUser);
+    if (!deleted) {
+      return res.status(404).json({ success: false, message: `Account "${employeeId}" not found.` });
+    }
+    revokeSessionsForEmployee(employeeId);
+    res.json({
+      success: true,
+      message: `Account "${employeeId}" removed.`
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
 });
 
 // ---------------- 2. DYNAMIC SCHEDULE MANAGEMENT ----------------
