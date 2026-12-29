@@ -986,8 +986,9 @@ async function insertCyclesToPostgres(wrench, cycles, options = {}) {
 }
 
 /**
- * Discovers data subdirectories under base path (e.g. DATA-28mar, YOKOTA),
- * skipping unrelated Windows OS directories such as AppData.
+ * Discovers data subdirectories under base path (e.g. DATA-28mar, YOKOTA, AppData),
+ * skipping unrelated Windows OS directories such as Windows, Program Files, Users, etc.
+ * Note: On the Yokota PC mount (/mnt/yokota), all tool folders (0038..0257) live under AppData/.
  */
 async function discoverRootDirectories(basePath) {
   const roots = [basePath];
@@ -997,6 +998,7 @@ async function discoverRootDirectories(basePath) {
       if (entry.isDirectory() && !entry.name.startsWith('.') && !entry.name.startsWith('$')) {
         const lower = entry.name.toLowerCase();
         if (
+          lower === 'appdata' ||
           lower.startsWith('data') ||
           lower.includes('yokota') ||
           lower.includes('uryu') ||
