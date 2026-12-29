@@ -227,27 +227,27 @@ body {
 }
 
 .tool-square-green {
-  background: #16a34a;
-  border-color: #15803d;
-  color: #ffffff;
+  background: #ecfdf5;
+  border-color: #34d399;
+  color: #065f46;
 }
 
 .tool-square-yellow {
-  background: #facc15;
-  border-color: #ca8a04;
-  color: #422006;
+  background: #fefce8;
+  border-color: #eab308;
+  color: #854d0e;
 }
 
 .tool-square-red {
-  background: #dc2626;
-  border-color: #b91c1c;
-  color: #ffffff;
+  background: #fef2f2;
+  border-color: #ef4444;
+  color: #991b1b;
 }
 
 .tool-square-grey {
-  background: #cbd5e1;
-  border-color: #64748b;
-  color: #334155;
+  background: #f1f5f9;
+  border-color: #94a3b8;
+  color: #475569;
 }
 
 /* Brand multi-select dropdown */

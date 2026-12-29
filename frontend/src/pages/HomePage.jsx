@@ -318,20 +318,20 @@ export default function HomePage({ overview, onNavigateTab, onSelectWrench }) {
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', fontSize: '11px', fontWeight: 600 }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: '#15803d' }}>
-              <span style={{ width: '10px', height: '10px', borderRadius: '3px', background: '#16a34a', border: '1px solid #15803d' }} />
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: '#065f46' }}>
+              <span style={{ width: '10px', height: '10px', borderRadius: '3px', background: '#ecfdf5', border: '1.5px solid #34d399' }} />
               Normal
             </span>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: '#a16207' }}>
-              <span style={{ width: '10px', height: '10px', borderRadius: '3px', background: '#facc15', border: '1px solid #ca8a04' }} />
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: '#854d0e' }}>
+              <span style={{ width: '10px', height: '10px', borderRadius: '3px', background: '#fefce8', border: '1.5px solid #eab308' }} />
               Warning
             </span>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: '#b91c1c' }}>
-              <span style={{ width: '10px', height: '10px', borderRadius: '3px', background: '#dc2626', border: '1px solid #b91c1c' }} />
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: '#991b1b' }}>
+              <span style={{ width: '10px', height: '10px', borderRadius: '3px', background: '#fef2f2', border: '1.5px solid #ef4444' }} />
               Critical
             </span>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: '#475569' }}>
-              <span style={{ width: '10px', height: '10px', borderRadius: '3px', background: '#cbd5e1', border: '1px solid #64748b' }} />
+              <span style={{ width: '10px', height: '10px', borderRadius: '3px', background: '#f1f5f9', border: '1.5px solid #94a3b8' }} />
               Offline
             </span>
           </div>
@@ -405,9 +405,13 @@ export default function HomePage({ overview, onNavigateTab, onSelectWrench }) {
                     const critStreak = tool.consecutive_critical_breaches ?? 0;
                     const statusLabel =
                       tool.status_color === 'RED'
-                        ? `CRITICAL (${critStreak}× > ${tool.critical_limit})`
+                        ? (tool.has_open_critical_alert
+                            ? `CRITICAL (Open Alert in Alerts Tracker — close to clear)`
+                            : `CRITICAL (${critStreak}× > ${tool.critical_limit})`)
                         : tool.status_color === 'YELLOW'
-                          ? `WARNING (${warnStreak}× > ${tool.warning_limit})`
+                          ? (tool.has_open_warning_alert
+                              ? `WARNING (Open Alert in Alerts Tracker — close to clear)`
+                              : `WARNING (${warnStreak}× > ${tool.warning_limit})`)
                           : tool.status_color === 'GREY'
                             ? 'OFFLINE (No data received today)'
                             : 'NORMAL';

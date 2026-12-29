@@ -122,6 +122,16 @@ router.get('/', async (req, res) => {
     } catch (e) {}
   }
 
+  const openAlertsByWrench = new Map();
+  for (const a of inMemoryAlerts) {
+    if (a.status === 'CLOSED' || !a.wrench_id) continue;
+    const prev = openAlertsByWrench.get(a.wrench_id) || { hasCritical: false, hasWarning: false, count: 0 };
+    if (String(a.severity || '').toUpperCase() === 'CRITICAL') prev.hasCritical = true;
+    else prev.hasWarning = true;
+    prev.count += 1;
+    openAlertsByWrench.set(a.wrench_id, prev);
+  }
+
   const latestChanges = getLatestToolChangeMap();
   let greenTools = 0;
   let yellowTools = 0;
@@ -176,27 +186,29 @@ router.get('/', async (req, res) => {
         }
       }
 
+      const openAlertState = openAlertsByWrench.get(w.wrench_id) || { hasCritical: false, hasWarning: false, count: 0 };
+
       // Priority order:
-      // 1. GREY (OFFLINE) if a successful pull happened today and this tool has 0 cycles today
-      // 2. RED (CRITICAL) if >= N consecutive pulses exceed Critical Limit (priority over Warning)
-      // 3. YELLOW (WARNING) if >= N consecutive pulses exceed Warning Limit
+      // 1. RED (CRITICAL) if an unclosed CRITICAL alert exists in Alerts Tracker OR >= N consecutive pulses exceed Critical Limit
+      // 2. YELLOW (WARNING) if an unclosed WARNING alert exists in Alerts Tracker OR >= N consecutive pulses exceed Warning Limit
+      // 3. GREY (OFFLINE) if a successful pull happened today and this tool has 0 cycles today
       // 4. GREEN (OK) otherwise
       let statusColor = 'GREEN';
       let consecutiveBreaches = 0;
-      if (hasSuccessfulPullToday && wRows.length === 0) {
-        statusColor = 'GREY';
-        assyOffline++;
-        offlineTools++;
-      } else if (consecutiveCritical >= toolConsecutiveRequired) {
+      if (openAlertState.hasCritical || consecutiveCritical >= toolConsecutiveRequired) {
         statusColor = 'RED';
         consecutiveBreaches = consecutiveCritical;
         assyRed++;
         redTools++;
-      } else if (consecutiveWarning >= toolConsecutiveRequired) {
+      } else if (openAlertState.hasWarning || consecutiveWarning >= toolConsecutiveRequired) {
         statusColor = 'YELLOW';
         consecutiveBreaches = consecutiveWarning;
         assyYellow++;
         yellowTools++;
+      } else if (hasSuccessfulPullToday && wRows.length === 0) {
+        statusColor = 'GREY';
+        assyOffline++;
+        offlineTools++;
       } else {
         consecutiveBreaches = Math.max(consecutiveCritical, consecutiveWarning);
         assyGreen++;
@@ -215,6 +227,9 @@ router.get('/', async (req, res) => {
         sub_assembly_name: w.sub_assembly_name,
         status_color: statusColor,
         is_offline: statusColor === 'GREY',
+        has_open_critical_alert: openAlertState.hasCritical,
+        has_open_warning_alert: openAlertState.hasWarning,
+        open_alert_count: openAlertState.count,
         consecutive_breaches: consecutiveBreaches,
         consecutive_warning_breaches: consecutiveWarning,
         consecutive_critical_breaches: consecutiveCritical,
