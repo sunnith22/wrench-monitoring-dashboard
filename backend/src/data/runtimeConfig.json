@@ -103,13 +103,13 @@
       "brand": "URYU",
       "line_code": "BS",
       "assembly_name": "Assembly 1",
-      "pulse_limit": 5,
+      "pulse_limit": 6,
       "warning_limit": 4,
       "target_torque": 18,
       "email_trigger_enabled": true,
-      "updated_at": "2026-12-28T13:51:27.624Z",
-      "updated_by": "admin",
-      "critical_limit": 5,
+      "updated_at": "2026-12-29T02:55:11.795Z",
+      "updated_by": "23786 (Sunnith)",
+      "critical_limit": 6,
       "consecutive_limit": 5
     },
     "URYU_ST51_F017": {
@@ -1067,6 +1067,41 @@
   },
   "auditLogs": [
     {
+      "id": "aud_1798512927830_bxjq",
+      "action": "LOGIN",
+      "details": "Super Admin \"admin\" logged in",
+      "user": "admin",
+      "timestamp": "2026-12-29T02:55:27.830Z"
+    },
+    {
+      "id": "aud_1798512911795_142h",
+      "action": "UPDATE_THRESHOLD",
+      "details": "Changed limits for Oil jet bolt (Nozzle No.1) (URYU_STBlock_sub_assy_F007): warning 4 -> 4, critical 5 -> 6, N 5 -> 5",
+      "user": "23786 (Sunnith)",
+      "timestamp": "2026-12-29T02:55:11.795Z"
+    },
+    {
+      "id": "aud_1798512896137_n02r",
+      "action": "LOGIN",
+      "details": "User \"23786 (Sunnith)\" logged in",
+      "user": "23786 (Sunnith)",
+      "timestamp": "2026-12-29T02:54:56.137Z"
+    },
+    {
+      "id": "aud_1798512875767_6dz9",
+      "action": "CREATE_ADMIN_USER",
+      "details": "Created Admin account \"23786\" (Sunnith)",
+      "user": "admin",
+      "timestamp": "2026-12-29T02:54:35.767Z"
+    },
+    {
+      "id": "aud_1798512511520_uzkt",
+      "action": "LOGIN",
+      "details": "Super Admin \"admin\" logged in",
+      "user": "admin",
+      "timestamp": "2026-12-29T02:48:31.520Z"
+    },
+    {
       "id": "aud_1798511484086_60p2",
       "action": "LOGIN",
       "details": "Admin user \"admin\" logged in successfully",
@@ -1396,5 +1431,18 @@
       "timestamp": "2026-11-04T02:56:11.755Z"
     }
   ],
-  "toolChanges": []
+  "toolChanges": [],
+  "adminUsers": [
+    {
+      "employeeId": "23786",
+      "name": "Sunnith",
+      "role": "ADMIN",
+      "active": true,
+      "salt": "7c33f811ac90db9e69e8e3e8b076bffe",
+      "passwordHash": "208ae7c22cda268b42a6618c8b82042a8ee74ed1f612ec43b10bf0174a8959c626c6ab4faf81928b83a57a729b7eebdaea415ad6acf89245c27af3ff2712b0c4",
+      "createdAt": "2026-12-29T02:54:35.767Z",
+      "createdBy": "admin",
+      "updatedAt": "2026-12-29T02:54:35.767Z"
+    }
+  ]
 }
