@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { ALL_WRENCH_ASSETS } = require('../data/wrenchCatalog');
 const { getSystemDateKeys, extractDateIso } = require('../utils/dateUtils');
 
@@ -64,6 +65,7 @@ function loadConfig() {
       thresholds: {},
       emailConfig: { ...DEFAULT_EMAIL_CONFIG },
       toolChanges: [],
+      adminUsers: [],
       auditLogs: []
     };
 
@@ -108,6 +110,10 @@ function loadConfig() {
     }
     if (!Array.isArray(inMemoryConfig.toolChanges)) {
       inMemoryConfig.toolChanges = [];
+      updated = true;
+    }
+    if (!Array.isArray(inMemoryConfig.adminUsers)) {
+      inMemoryConfig.adminUsers = [];
       updated = true;
     }
 
@@ -621,6 +627,159 @@ function getLatestToolChangeMap() {
   return map;
 }
 
+// ---------------- ADMIN USER ACCOUNTS (GL / SUB-ADMINS) ----------------
+const ALLOWED_ADMIN_ROLES = new Set(['GL_ADMIN', 'ADMIN']);
+
+function hashUserPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
+  const hash = crypto.scryptSync(String(password), salt, 64).toString('hex');
+  return { salt, hash };
+}
+
+function verifyUserPassword(password, salt, expectedHash) {
+  if (!salt || !expectedHash) return false;
+  try {
+    const derived = crypto.scryptSync(String(password), salt, 64);
+    const expected = Buffer.from(expectedHash, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  } catch (e) {
+    return false;
+  }
+}
+
+function sanitizeAdminUser(u) {
+  if (!u) return null;
+  return {
+    employeeId: u.employeeId,
+    name: u.name || '',
+    role: u.role || 'GL_ADMIN',
+    active: u.active !== false,
+    createdAt: u.createdAt || null,
+    createdBy: u.createdBy || 'admin',
+    updatedAt: u.updatedAt || u.createdAt || null
+  };
+}
+
+function getAdminUsers() {
+  const config = loadConfig();
+  return (config.adminUsers || []).map(sanitizeAdminUser);
+}
+
+function findAdminUserRecord(employeeId) {
+  const config = loadConfig();
+  const target = String(employeeId || '').trim().toLowerCase();
+  if (!target) return null;
+  return (config.adminUsers || []).find(u => String(u.employeeId || '').trim().toLowerCase() === target) || null;
+}
+
+function verifyAdminUserCredentials(employeeId, password) {
+  const user = findAdminUserRecord(employeeId);
+  if (!user || user.active === false) return null;
+  if (!verifyUserPassword(password, user.salt, user.passwordHash)) return null;
+  return sanitizeAdminUser(user);
+}
+
+function createAdminUser({ employeeId, name = '', password, role = 'GL_ADMIN' }, createdBy = 'admin') {
+  const config = loadConfig();
+  if (!Array.isArray(config.adminUsers)) config.adminUsers = [];
+
+  const cleanId = String(employeeId || '').trim();
+  if (!/^[A-Za-z0-9._-]{2,32}$/.test(cleanId)) {
+    throw new Error('User ID (Employee ID) must be 2–32 characters using letters, numbers, ".", "_", or "-".');
+  }
+
+  const superAdminName = String(process.env.ADMIN_USER || 'admin').trim().toLowerCase();
+  if (cleanId.toLowerCase() === superAdminName) {
+    throw new Error(`User ID "${cleanId}" is reserved for the Super Admin account.`);
+  }
+
+  if (findAdminUserRecord(cleanId)) {
+    throw new Error(`An account with User ID "${cleanId}" already exists.`);
+  }
+
+  if (typeof password !== 'string' || password.length < 6 || password.length > 128) {
+    throw new Error('Password must be between 6 and 128 characters.');
+  }
+
+  const cleanRole = ALLOWED_ADMIN_ROLES.has(role) ? role : 'GL_ADMIN';
+  const cleanName = String(name || '').trim().slice(0, 64);
+  const { salt, hash } = hashUserPassword(password);
+  const nowIso = new Date().toISOString();
+
+  const newUser = {
+    employeeId: cleanId,
+    name: cleanName,
+    role: cleanRole,
+    active: true,
+    salt,
+    passwordHash: hash,
+    createdAt: nowIso,
+    createdBy,
+    updatedAt: nowIso
+  };
+
+  config.adminUsers.push(newUser);
+  recordAudit(
+    'CREATE_ADMIN_USER',
+    `Created ${cleanRole === 'GL_ADMIN' ? 'GL / Line Admin' : 'Admin'} account "${cleanId}"${cleanName ? ` (${cleanName})` : ''}`,
+    createdBy
+  );
+  saveConfigToDisk();
+  return sanitizeAdminUser(newUser);
+}
+
+function updateAdminUser(employeeId, { name, role, active, password }, updatedBy = 'admin') {
+  const user = findAdminUserRecord(employeeId);
+  if (!user) return null;
+
+  const changes = [];
+  if (name !== undefined) {
+    user.name = String(name || '').trim().slice(0, 64);
+    changes.push(`name="${user.name}"`);
+  }
+  if (role !== undefined && ALLOWED_ADMIN_ROLES.has(role)) {
+    user.role = role;
+    changes.push(`role=${role}`);
+  }
+  if (active !== undefined) {
+    user.active = Boolean(active);
+    changes.push(`status=${user.active ? 'ACTIVE' : 'DISABLED'}`);
+  }
+  if (password !== undefined && password !== '') {
+    if (typeof password !== 'string' || password.length < 6 || password.length > 128) {
+      throw new Error('New password must be between 6 and 128 characters.');
+    }
+    const { salt, hash } = hashUserPassword(password);
+    user.salt = salt;
+    user.passwordHash = hash;
+    changes.push('password reset');
+  }
+
+  user.updatedAt = new Date().toISOString();
+  recordAudit(
+    'UPDATE_ADMIN_USER',
+    `Updated account "${user.employeeId}"${changes.length > 0 ? ` (${changes.join(', ')})` : ''}`,
+    updatedBy
+  );
+  saveConfigToDisk();
+  return sanitizeAdminUser(user);
+}
+
+function deleteAdminUser(employeeId, deletedBy = 'admin') {
+  const config = loadConfig();
+  const target = String(employeeId || '').trim().toLowerCase();
+  const idx = (config.adminUsers || []).findIndex(u => String(u.employeeId || '').trim().toLowerCase() === target);
+  if (idx === -1) return false;
+  const removed = config.adminUsers.splice(idx, 1)[0];
+  recordAudit(
+    'DELETE_ADMIN_USER',
+    `Deleted account "${removed.employeeId}"${removed.name ? ` (${removed.name})` : ''}`,
+    deletedBy
+  );
+  saveConfigToDisk();
+  return true;
+}
+
 function getAuditLogs() {
   const config = loadConfig();
   return config.auditLogs || [];
@@ -646,6 +805,11 @@ module.exports = {
   getToolChanges,
   addToolChange,
   getLatestToolChangeMap,
+  getAdminUsers,
+  verifyAdminUserCredentials,
+  createAdminUser,
+  updateAdminUser,
+  deleteAdminUser,
   getAuditLogs,
   recordAudit
 };
