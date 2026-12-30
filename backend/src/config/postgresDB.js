@@ -14,6 +14,8 @@ let connectionError = null;
 let telemetryVersion = 1;
 let tighteningTimeType = 'varchar';
 let receptionTimeType = 'varchar';
+let torqueNumericMax = 9999.99;
+let angleNumericMax = 9999.99;
 const loggedSqlErrors = new Map();
 
 function logSqlErrorThrottled(err) {
@@ -26,22 +28,60 @@ function logSqlErrorThrottled(err) {
   }
 }
 
+function maxForNumeric(precision, scale) {
+  const intDigits = Math.max(1, (Number(precision) || 6) - (Number(scale) || 2));
+  const raw = Math.pow(10, Math.min(intDigits, 10)) - 0.01;
+  return Number(raw.toFixed(2));
+}
+
+function getNumericBounds() {
+  return { maxTorque: torqueNumericMax, maxAngle: angleNumericMax };
+}
+
 async function detectColumnTypes(client) {
   try {
     const colRes = await client.query(`
-      SELECT column_name, data_type
+      SELECT column_name, data_type, numeric_precision, numeric_scale
       FROM information_schema.columns
       WHERE table_schema = 'public'
         AND table_name = 'wrench_tightening_cycles'
-        AND column_name IN ('tightening_time', 'reception_time');
+        AND column_name IN ('tightening_time', 'reception_time', 'torque_val', 'angle_val');
     `);
     for (const row of (colRes.rows || [])) {
       const dt = String(row.data_type || '').toLowerCase();
-      const kind = dt.includes('timestamp') ? 'timestamp' : 'varchar';
-      if (row.column_name === 'tightening_time') tighteningTimeType = kind;
-      if (row.column_name === 'reception_time') receptionTimeType = kind;
+      if (row.column_name === 'tightening_time') {
+        tighteningTimeType = dt.includes('timestamp') ? 'timestamp' : 'varchar';
+      } else if (row.column_name === 'reception_time') {
+        receptionTimeType = dt.includes('timestamp') ? 'timestamp' : 'varchar';
+      } else if (row.column_name === 'torque_val') {
+        if (Number(row.numeric_precision) > 0 && Number(row.numeric_precision) < 10) {
+          try {
+            await client.query(`ALTER TABLE wrench_tightening_cycles ALTER COLUMN torque_val TYPE NUMERIC(10,2);`);
+            torqueNumericMax = maxForNumeric(10, 2);
+            console.log('✅ [PostgreSQL] Widened torque_val to NUMERIC(10,2).');
+          } catch (altErr) {
+            torqueNumericMax = maxForNumeric(row.numeric_precision, row.numeric_scale);
+            console.warn(`⚠️ [PostgreSQL] torque_val stays NUMERIC(${row.numeric_precision},${row.numeric_scale}); clamping at ±${torqueNumericMax} (${altErr.message}).`);
+          }
+        } else if (row.numeric_precision) {
+          torqueNumericMax = maxForNumeric(row.numeric_precision, row.numeric_scale);
+        }
+      } else if (row.column_name === 'angle_val') {
+        if (Number(row.numeric_precision) > 0 && Number(row.numeric_precision) < 10) {
+          try {
+            await client.query(`ALTER TABLE wrench_tightening_cycles ALTER COLUMN angle_val TYPE NUMERIC(10,2);`);
+            angleNumericMax = maxForNumeric(10, 2);
+            console.log('✅ [PostgreSQL] Widened angle_val to NUMERIC(10,2).');
+          } catch (altErr) {
+            angleNumericMax = maxForNumeric(row.numeric_precision, row.numeric_scale);
+            console.warn(`⚠️ [PostgreSQL] angle_val stays NUMERIC(${row.numeric_precision},${row.numeric_scale}); clamping at ±${angleNumericMax} (${altErr.message}).`);
+          }
+        } else if (row.numeric_precision) {
+          angleNumericMax = maxForNumeric(row.numeric_precision, row.numeric_scale);
+        }
+      }
     }
-    console.log(`ℹ️ [PostgreSQL] Schema column types detected: tightening_time=${tighteningTimeType}, reception_time=${receptionTimeType}`);
+    console.log(`ℹ️ [PostgreSQL] Schema column types detected: tightening_time=${tighteningTimeType}, reception_time=${receptionTimeType}, maxTorque=${torqueNumericMax}, maxAngle=${angleNumericMax}`);
   } catch (err) {
     console.warn(`⚠️ [PostgreSQL] Could not detect column types (${err.message}); defaulting to tightening_time=${tighteningTimeType}.`);
   }
@@ -95,9 +135,9 @@ async function ensureSchema(client) {
         engine_no VARCHAR(64),
         tightening_time VARCHAR(64) NOT NULL,
         reception_time VARCHAR(64),
-        torque_val NUMERIC(6,2),
+        torque_val NUMERIC(10,2),
         torque_status VARCHAR(16),
-        angle_val NUMERIC(6,2),
+        angle_val NUMERIC(10,2),
         angle_status VARCHAR(16),
         pulse_count INTEGER,
         pulse_status VARCHAR(16),
@@ -336,6 +376,7 @@ module.exports = {
   query,
   getPostgresStatus,
   getSqlTimeHelpers,
+  getNumericBounds,
   setConnected,
   setTablesReady,
   bumpDataVersion,

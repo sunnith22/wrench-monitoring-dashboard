@@ -34,7 +34,7 @@ const fsp = require('fs').promises;
 const path = require('path');
 const readline = require('readline');
 const { ALL_WRENCH_ASSETS, registerAutoDiscoveredWrench } = require('../data/wrenchCatalog');
-const { query, localFallbackCycles, getPostgresStatus, getSqlTimeHelpers, bumpDataVersion } = require('../config/postgresDB');
+const { query, localFallbackCycles, getPostgresStatus, getSqlTimeHelpers, getNumericBounds, bumpDataVersion } = require('../config/postgresDB');
 const {
   getToolThreshold,
   getToolWarningThreshold,
@@ -748,6 +748,19 @@ async function insertCyclesToPostgres(wrench, cycles, options = {}) {
     if (isPgLive) {
       try {
         const t = getSqlTimeHelpers();
+        const { maxTorque, maxAngle } = getNumericBounds();
+        const clampNum = (val, maxAbs) => {
+          const n = Number(val);
+          if (!Number.isFinite(n)) return 0;
+          if (n > maxAbs) return maxAbs;
+          if (n < -maxAbs) return -maxAbs;
+          return Number(n.toFixed(2));
+        };
+        const clampInt4 = (val) => {
+          const n = Math.trunc(Number(val));
+          if (!Number.isFinite(n)) return 0;
+          return Math.max(-2147483648, Math.min(2147483647, n));
+        };
         const sqlRes = await query(
           `INSERT INTO wrench_tightening_cycles (
             wrench_id, tool_name, station, folder, line, engine_no,
@@ -782,13 +795,13 @@ async function insertCyclesToPostgres(wrench, cycles, options = {}) {
             chunk.map(p => p.engineNo),
             chunk.map(p => p.raw.tighteningTime),
             chunk.map(p => p.raw.receptionTime || p.raw.tighteningTime),
-            chunk.map(p => p.raw.torque),
+            chunk.map(p => clampNum(p.raw.torque, maxTorque)),
             chunk.map(p => p.torqueStatus),
-            chunk.map(p => p.raw.angle),
+            chunk.map(p => clampNum(p.raw.angle, maxAngle)),
             chunk.map(() => 'OK'),
-            chunk.map(p => p.raw.pulseCount),
+            chunk.map(p => clampInt4(p.raw.pulseCount)),
             chunk.map(p => p.pulseStatus),
-            chunk.map(p => p.raw.cycleCounter)
+            chunk.map(p => Math.max(0, Math.trunc(Number(p.raw.cycleCounter) || 0)))
           ]
         );
 
