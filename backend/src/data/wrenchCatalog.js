@@ -1,8 +1,7 @@
 /**
  * Master TNGA Impact Wrench Asset Register & Assembly Mapping
  * Synced with official URYU & YOKOTA controller list Excel
- * (47 URYU + 11 YOKOTA = 58 active mapped wrenches).
- * Tools without assigned folder numbers are omitted until assigned.
+ * (47 URYU + 14 YOKOTA = 61 total tools; 3 Yokota tools awaiting folder assignment).
  */
 
 const RAW_URYU_TOOLS = [
@@ -66,7 +65,10 @@ const RAW_YOKOTA_TOOLS = [
   { contr_no: "70", station: "61", folder: "0102", tool_name: "INTAKE MANI BKT BOLT", line: "MK3", defaultThreshold: 22, targetTorque: 17.0, torqueMin: 15.0, torqueMax: 19.0 },
   { contr_no: "35", station: "53", folder: "0103", tool_name: "IG COIL", line: "MK3", defaultThreshold: 20, targetTorque: 11.0, torqueMin: 9.5, torqueMax: 12.5 },
   { contr_no: "53", station: "59", folder: "0053", tool_name: "EGR COOLER BOLT NUT", line: "MK3", defaultThreshold: 25, targetTorque: 24.0, torqueMin: 21.0, torqueMax: 27.0 },
-  { contr_no: "49", station: "45", folder: "0104", tool_name: "THROTTLE BODY", line: "MK2", defaultThreshold: 20, targetTorque: 14.0, torqueMin: 12.0, torqueMax: 16.0 }
+  { contr_no: "49", station: "45", folder: "0104", tool_name: "THROTTLE BODY", line: "MK2", defaultThreshold: 20, targetTorque: 14.0, torqueMin: 12.0, torqueMax: 16.0 },
+  { contr_no: "", station: "Pending", folder: "", tool_name: "Vacuum pump", line: "MK2", defaultThreshold: 22, targetTorque: 15.0, torqueMin: 12.5, torqueMax: 17.5, pending: true, pending_id: "YOKOTA_PENDING_VACUUM_PUMP" },
+  { contr_no: "", station: "Pending", folder: "", tool_name: "FFV intake VVt bolt", line: "CHS", defaultThreshold: 24, targetTorque: 40.0, torqueMin: 36.0, torqueMax: 44.0, pending: true, pending_id: "YOKOTA_PENDING_FFV_INTAKE_VVT_BOLT" },
+  { contr_no: "", station: "Pending", folder: "", tool_name: "MD motor VVT bolt", line: "MK1", defaultThreshold: 24, targetTorque: 20.0, torqueMin: 17.0, torqueMax: 23.0, pending: true, pending_id: "YOKOTA_PENDING_MD_MOTOR_VVT_BOLT" }
 ];
 
 
@@ -129,7 +131,7 @@ const ALL_WRENCH_ASSETS = [
   ...RAW_YOKOTA_TOOLS.map(t => {
     const assy = resolveAssembly(t.line);
     const stationClean = String(t.station).replace(/\s+/g, '_');
-    const wrenchId = `YOKOTA_ST${stationClean}_F${t.folder}`;
+    const wrenchId = t.pending_id || `YOKOTA_ST${stationClean}_F${t.folder}`;
     serialCounter++;
     return {
       wrench_id: wrenchId,
@@ -148,9 +150,9 @@ const ALL_WRENCH_ASSETS = [
       approved_torque_min: t.torqueMin,
       approved_torque_max: t.torqueMax,
       tightening_time_target: 1.60,
-      tool_serial: `SN-YOKOTA-${serialCounter}`,
-      controller_ip: `10.82.127.${50 + (parseInt(t.contr_no, 10) || 1)}`,
-      status: 'ACTIVE',
+      tool_serial: t.pending ? 'PENDING' : `SN-YOKOTA-${serialCounter}`,
+      controller_ip: t.pending ? null : `10.82.127.${50 + (parseInt(t.contr_no, 10) || 1)}`,
+      status: t.pending ? 'PENDING_FOLDER' : 'ACTIVE',
       accumulated_pulses: 0,
       last_calibration_date: null,
       created_at: new Date('2026-01-01')
